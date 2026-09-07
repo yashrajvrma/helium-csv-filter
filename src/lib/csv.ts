@@ -122,14 +122,22 @@ function parseInt10(value: unknown): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-/** Digits only, so "+91 98765 43210" and "9876543210" match in search. */
+/**
+ * Digits only, with an Indian country code or leading zero stripped, so
+ * "+91 98765 43210", "098765 43210" and "9876543210" all reduce to the same
+ * value. Used both when importing a sheet and when searching, so a number
+ * pasted with its formatting still finds the row it was stored under.
+ */
+export function mobileDigits(value: string): string {
+  let digits = value.replace(/\D/g, "");
+  if (digits.length > 10 && digits.startsWith("91")) digits = digits.slice(2);
+  return digits.replace(/^0+/, "");
+}
+
 function parseMobile(value: unknown): string | null {
   const text = clean(value);
   if (!text) return null;
-  let digits = text.replace(/\D/g, "");
-  if (digits.length > 10 && digits.startsWith("91")) digits = digits.slice(2);
-  if (digits.startsWith("0")) digits = digits.replace(/^0+/, "");
-  return digits || text;
+  return mobileDigits(text) || text;
 }
 
 function looksLikeMobile(value: string): boolean {

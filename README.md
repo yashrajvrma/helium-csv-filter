@@ -86,9 +86,28 @@ existing exports import without being renamed first.
 
 ## Search
 
-The search box matches, case insensitively, against kit no, order no, customer
-name, mobile, email, address, city, state, pincode, status, technician name,
-service partner, both serial numbers, and remarks. Results are 25 per page.
+The search box matches, case insensitively, against these 15 columns. Partial
+matches work everywhere, so "hseed26" finds every kit starting with it.
+
+| Column | Column |
+| --- | --- |
+| Kit No. | Status |
+| Order No. | Technician Name |
+| Customer Name | Service Partner |
+| Mobile | Indoor Unit Serial No. |
+| Email | Outdoor Unit Serial No. |
+| Address | Remarks |
+| City | |
+| State | |
+| Pincode | |
+
+Mobiles are stored as bare digits, so a number typed with its formatting is
+reduced the same way before matching. `+91 98765 43210`, `098765 43210`,
+`98765-43210` and `9876543210` all find the same row. See `mobileDigits` in
+[src/lib/csv.ts](src/lib/csv.ts), which import and search share so the two can
+never drift apart.
+
+Results are 25 per page.
 
 The table shows all 23 columns, with a border on every one. It scrolls sideways,
 with Kit No. pinned to the left so you never lose track of which row you are
