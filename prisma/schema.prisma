@@ -1,0 +1,59 @@
+// Helium installation records imported from the city / master tracking sheets.
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Installation {
+  id Int @id @default(autoincrement())
+
+  // Identity
+  kitNo   String  @unique @map("kit_no")
+  orderNo String? @map("order_no")
+
+  // Customer
+  customerName String? @map("customer_name")
+  mobile       String?
+  email        String?
+
+  // Location
+  address String?
+  city    String?
+  state   String?
+  pincode String?
+  zone    String?
+
+  // Delivery
+  acUnits      Int?      @map("ac_units")
+  deliveryDate DateTime? @map("delivery_date") @db.Date
+  batch        String?
+  source       String?
+
+  // Installation
+  status          String?
+  installDate     DateTime? @map("install_date") @db.Date
+  technicianName  String?   @map("technician_name")
+  servicePartner  String?   @map("service_partner")
+  indoorSerialNo  String?   @map("indoor_serial_no")
+  outdoorSerialNo String?   @map("outdoor_serial_no")
+  photosUrl       String?   @map("photos_url")
+  remarks         String?
+  billingStatus   String?   @map("billing_status")
+
+  // Import metadata
+  sourceSheet String?  @map("source_sheet")
+  uploadedAt  DateTime @default(now()) @map("uploaded_at")
+
+  @@index([customerName])
+  @@index([mobile])
+  @@index([city])
+  @@index([status])
+  @@index([uploadedAt])
+  @@map("installations")
+}
