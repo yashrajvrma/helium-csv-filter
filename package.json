@@ -14,8 +14,7 @@
     "sheet:template": "tsx scripts/make-template.ts",
     "postinstall": "prisma generate",
     "sheet:check": "tsx scripts/check-parse.ts",
-    "db:seed": "tsx prisma/seed.ts",
-    "db:clear": "tsx scripts/clear-db.ts"
+    "sync:test": "tsx scripts/test-sync.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",
@@ -42,6 +41,7 @@
     "@types/papaparse": "^5.5.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "dotenv": "^17.4.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tailwindcss": "^4",

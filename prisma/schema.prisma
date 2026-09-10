@@ -1,5 +1,8 @@
-// Helium installation records imported from the city / master tracking sheets.
-// Learn more: https://pris.ly/d/prisma-schema
+// Installation records pulled live from public Google Sheets.
+//
+// A Sheet is a registered link. Its Rows are a disposable snapshot of what the
+// sheet held at the last refresh, so a refresh deletes every row for that sheet
+// and bulk inserts the new ones. Nothing here is a system of record.
 
 generator client {
   provider = "prisma-client"
@@ -10,11 +13,55 @@ datasource db {
   provider = "postgresql"
 }
 
-model Installation {
-  id Int @id @default(autoincrement())
+enum SyncStatus {
+  PENDING
+  SYNCING
+  READY
+  FAILED
+}
+
+model Sheet {
+  id String @id @default(cuid())
+
+  /// Display name, taken from the sheet or typed by the user.
+  name String
+
+  /// The link the user pasted, kept so it can be shown and reopened.
+  url String
+
+  /// Google spreadsheet id and tab id, parsed out of the url. Together they
+  /// identify one tab, which is what a single import maps to.
+  fileId String @map("file_id")
+  gid    String @default("0")
+
+  syncStatus   SyncStatus @default(PENDING) @map("sync_status")
+  syncError    String?    @map("sync_error")
+  lastSyncedAt DateTime?  @map("last_synced_at")
+  rowCount     Int        @default(0) @map("row_count")
+
+  /// Counts from the last refresh, shown in the sync summary.
+  skippedNoKit Int @default(0) @map("skipped_no_kit")
+  duplicates   Int @default(0)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  rows Row[]
+
+  @@unique([fileId, gid])
+  @@index([createdAt])
+  @@map("sheets")
+}
+
+model Row {
+  id      Int    @id @default(autoincrement())
+  sheetId String @map("sheet_id")
+
+  /// Position in the source sheet, so the table can mirror the sheet's order.
+  rowIndex Int @map("row_index")
 
   // Identity
-  kitNo   String  @unique @map("kit_no")
+  kitNo   String  @map("kit_no")
   orderNo String? @map("order_no")
 
   // Customer
@@ -46,14 +93,16 @@ model Installation {
   remarks         String?
   billingStatus   String?   @map("billing_status")
 
-  // Import metadata
-  sourceSheet String?  @map("source_sheet")
-  uploadedAt  DateTime @default(now()) @map("uploaded_at")
+  sheet Sheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
 
-  @@index([customerName])
-  @@index([mobile])
-  @@index([city])
-  @@index([status])
-  @@index([uploadedAt])
-  @@map("installations")
+  // Rows are always read scoped to one sheet, so every index leads with sheetId.
+  // No unique on kitNo: the same kit legitimately appears in two sheets, and a
+  // refresh replaces rows wholesale rather than reconciling them.
+  @@index([sheetId, rowIndex])
+  @@index([sheetId, kitNo])
+  @@index([sheetId, customerName])
+  @@index([sheetId, mobile])
+  @@index([sheetId, city])
+  @@index([sheetId, status])
+  @@map("rows")
 }

@@ -1,6 +1,7 @@
 # Helium Installation Search
 
-Upload installation sheets as CSV and search every record from one page.
+Register a Google Sheets link once, then search it. Refresh pulls the latest
+from the sheet.
 
 Stack: Next.js (App Router) + TypeScript + Tailwind + shadcn/ui + TanStack Query +
 Prisma + PostgreSQL (Neon).
@@ -9,34 +10,102 @@ Prisma + PostgreSQL (Neon).
 
 ```bash
 npm install
-npm run db:migrate   # applies the schema to the database in DATABASE_URL
-npm run db:seed      # 10 random rows so the page is not empty
+npm run db:migrate
 npm run dev
 ```
 
-Open http://localhost:3000. The page has an Upload CSV button, a search box, and
-the results table with pagination.
+Open http://localhost:3000, open the sheet picker, and paste a link.
 
-`DATABASE_URL` lives in `.env`.
+`DATABASE_URL` lives in `.env`. There are no other secrets: reading a public
+sheet needs no Google credentials at all.
 
 | Command | What it does |
 | --- | --- |
-| `npm run db:seed` | Inserts 10 random installations. Re-running replaces the previous seed rows and leaves real uploads alone. |
-| `npm run db:clear` | Deletes every row in the table. |
+| `npm run db:migrate` | Applies the schema. |
 | `npm run sheet:template` | Regenerates the template CSV after a column change. |
-| `npm run sheet:check -- "sheet.csv"` | Dry-runs a sheet and reports what would map, without writing anything. |
+| `npm run sheet:check -- "sheet.csv"` | Dry-runs a local CSV, reports what would map, writes nothing. |
+| `npm run sync:test -- "sheet.csv"` | Loads a local CSV through the real sync write path, for throughput checks. |
+
+## How it works
+
+A **Sheet** is a registered link. Its **Rows** are a disposable snapshot of what
+that sheet held at the last refresh. Nothing here is a system of record, so a
+refresh does the simplest possible thing:
+
+```
+fetch the CSV  ->  parse  ->  DELETE all rows for this sheet  ->  bulk insert
+```
+
+No upserts, no diffing, no unique constraint to check per row. All of it runs in
+one transaction, so a refresh that fails partway leaves the previous rows intact.
+
+### Reading the sheet
+
+The sheet must be shared as **"Anyone with the link" → Viewer**. That exposes
+every tab at a plain export URL, which is all this needs:
+
+```
+https://docs.google.com/spreadsheets/d/{FILE_ID}/export?format=csv&gid={GID}
+```
+
+No API key, no service account, no Google client library.
+
+The catch, handled in [src/lib/sheets.ts](src/lib/sheets.ts): a sheet that is
+**not** public does not fail cleanly. Google answers with an HTML sign-in or
+not-found page, which a CSV parser would happily turn into junk rows. So every
+response is checked for `text/csv` before it is parsed, and anything else
+becomes a message telling the user to fix the sharing setting.
+
+Bear in mind what that sharing setting means. Anyone holding the URL can read
+every name, phone number and address in the sheet, with no Google login. If that
+is not acceptable, the fix is a service account, and the fetch layer is the only
+part that would change.
+
+### Refreshing
+
+Refresh is manual, one button per sheet, with "synced 3 minutes ago" beside it.
+
+A sheet's name always comes from Google, never typed. The CSV download carries a
+`Content-Disposition` filename of `{Spreadsheet} - {Tab}.csv`, which is parsed in
+`titleFromDisposition`. Every refresh re-reads it, so renaming a tab in Google
+and hitting Refresh renames it here too.
+
+Removing a sheet asks for confirmation first, naming the sheet and the row count
+that goes with it.
+
+There is no automatic re-sync. Detecting that a sheet changed without
+downloading it needs the Drive API's `modifiedTime`, which needs credentials.
+Until then, polling would mean re-downloading every sheet on a timer.
+
+Concurrent refreshes of the same sheet are collapsed into one run, so two people
+hitting the button at once cannot race two wholesale replaces over each other.
+
+### Performance
+
+Measured against Neon in ap-southeast-1, on a 5,349 row sheet:
+
+| Step | Time |
+| --- | --- |
+| Parse CSV | 188 ms |
+| Write to Postgres | 6.3 s, **4 queries**, ~850 rows/sec |
+
+The row count is not the query count. `createMany` compiles to a multi-row
+`INSERT`, so 5,349 rows is 4 statements. Chunk size was tuned by measurement:
+1000 gave ~700 rows/sec, 2000 gave ~850, 5000 dropped back to ~720. Expect
+roughly 12 seconds for a 10k row sheet, dominated by network latency.
 
 ## The sheet format
 
 The importer reads **23 columns**. Only **Kit No.** is required. Every other
-column can be missing from the file or blank in a row.
+column can be missing from the file or blank in a row. Column order does not
+matter, headers are matched by name.
 
 | Column | Notes |
 | --- | --- |
-| `Kit No.` | Required. Unique across the whole database. |
+| `Kit No.` | Required. |
 | `Order No.` | |
 | `Customer Name` | |
-| `Mobile` | Stored as digits only, so `+91 98765 43210` and `9876543210` both match in search. |
+| `Mobile` | Stored as digits only. |
 | `Email` | |
 | `Address` | |
 | `City` | |
@@ -58,38 +127,36 @@ column can be missing from the file or blank in a row.
 | `Billing Status` | |
 
 A ready to use header row is in [docs/installation-sheet-template.csv](docs/installation-sheet-template.csv).
-Regenerate it after changing the columns with `npm run sheet:template`.
 
 ### Dates
 
-Every date column uses **`DD-MM-YYYY`** (for example `14-05-2026`). `DD/MM/YYYY`
-and `YYYY-MM-DD` are also accepted so older exports still import. Anything else
-is stored as empty rather than failing the row.
+`DD-MM-YYYY`. `DD/MM/YYYY`, `DD.MM.YYYY`, two digit years and `YYYY-MM-DD` are
+also accepted. Day always comes first, so a US style `MM/DD` entry imports as
+the wrong date silently. That is the reason to standardise on one format.
+
+Anything unparseable (`3rd Party`, `#VALUE!`, `NA`, `-`) is stored empty rather
+than failing the row.
 
 ### Header names
 
 Matching ignores case, spaces and punctuation, so `Kit No.`, `kit no` and
-`KIT_NO` all work. The old header names from the master, Jaipur and Mumbai
-sheets are kept as aliases in [src/lib/columns.ts](src/lib/columns.ts), so
-existing exports import without being renamed first.
+`KIT_NO` all work. The older header spellings from the master, Jaipur and Mumbai
+sheets are kept as aliases in [src/lib/columns.ts](src/lib/columns.ts).
 
-## Import rules
+### Rows that are skipped
 
-- Rows without a kit number are skipped. The master sheet has around 14,600 of
-  these as empty spreadsheet padding.
-- A kit number already in the database is skipped, so re-uploading a sheet does
-  not create duplicates. It also does not update the existing row.
-- A kit number repeated inside one file keeps the first occurrence.
-- Columns the importer does not know are ignored and listed back in the upload
-  summary.
-- Spreadsheet error values (`#VALUE!`, `#N/A`, `-`, `NA`) are stored as empty.
+- No kit number. The master sheet carries around 14,600 of these as empty
+  spreadsheet padding.
+- A kit number repeated within one sheet. The first occurrence wins.
+
+The same kit appearing in two different sheets is fine and is not deduplicated.
 
 ## Search
 
-The search box matches, case insensitively, against these 15 columns. Partial
-matches work everywhere, so "hseed26" finds every kit starting with it.
+Matches case insensitively against these 15 columns, with partial matches
+everywhere:
 
-| Column | Column |
+| | |
 | --- | --- |
 | Kit No. | Status |
 | Order No. | Technician Name |
@@ -101,45 +168,20 @@ matches work everywhere, so "hseed26" finds every kit starting with it.
 | State | |
 | Pincode | |
 
-Mobiles are stored as bare digits, so a number typed with its formatting is
-reduced the same way before matching. `+91 98765 43210`, `098765 43210`,
-`98765-43210` and `9876543210` all find the same row. See `mobileDigits` in
-[src/lib/csv.ts](src/lib/csv.ts), which import and search share so the two can
-never drift apart.
+Mobiles are stored as bare digits, and a search term is reduced the same way
+before matching, so `+91 98765 43210`, `098765 43210`, `98765-43210` and
+`9876543210` all find the same row. `mobileDigits` in
+[src/lib/csv.ts](src/lib/csv.ts) is shared by import and search so the two
+cannot drift apart.
 
-Results are 25 per page.
+The picker scopes search to any subset of sheets, or all of them. Results are 25
+per page and the table shows all 23 columns plus which sheet each row came from.
 
-The table shows all 23 columns, with a border on every one. It scrolls sideways,
-with Kit No. pinned to the left so you never lose track of which row you are
-reading.
+## Export
 
-## Data fetching
-
-Search and pagination run through TanStack Query, set up in
-[src/app/providers.tsx](src/app/providers.tsx).
-
-- Each query is keyed on `["installations", search, page]`, so a page you have
-  already visited comes back from cache with no request.
-- `staleTime` is 60 seconds, `gcTime` 5 minutes, and refetch on window focus is
-  off. Rows only change when someone uploads a sheet.
-- Paging uses `keepPreviousData`, so the current page stays on screen and dims
-  while the next one loads instead of flashing empty.
-- The upload is a mutation that invalidates the whole `installations` key on
-  success, so every cached page picks up the new rows.
-
-## Look and feel
-
-Fonts and colours come from helium-production:
-
-- Body text is Inter, loaded through `next/font`.
-- Headings are Gatwick. The two woff2 files are copied into
-  [public/fonts/](public/fonts/) and declared in
-  [src/app/globals.css](src/app/globals.css).
-- The palette is the Helium teal `#3b787b`, deep green `#033129`, gold accent
-  `#f5b841`, on the warm off white `#f5f5f0`.
-
-Light only on purpose. There is no dark block in the CSS, so the page stays
-light even on a machine set to dark mode.
+Exports whatever the current search and sheet selection produce, not just the
+visible page. Streamed in batches of 2000 so a large export never holds the
+whole result set in memory. Dates come out as `DD-MM-YYYY`.
 
 ## Layout
 
@@ -147,28 +189,32 @@ light even on a machine set to dark mode.
 | --- | --- |
 | [src/lib/columns.ts](src/lib/columns.ts) | Column names, aliases and types. The one place to edit when the sheet changes. |
 | [src/lib/csv.ts](src/lib/csv.ts) | CSV parsing, header matching, date and mobile cleanup. |
+| [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing and CSV fetching. |
+| [src/lib/sync.ts](src/lib/sync.ts) | The refresh: fetch, parse, replace, bookkeeping. |
+| [src/lib/search.ts](src/lib/search.ts) | Shared search and sheet scoping clauses. |
 | [src/lib/prisma.ts](src/lib/prisma.ts) | Prisma client. |
-| [src/app/api/installations/upload/route.ts](src/app/api/installations/upload/route.ts) | `POST` the CSV. |
-| [src/app/api/installations/route.ts](src/app/api/installations/route.ts) | `GET` search and pagination. |
+| [src/app/api/sheets/route.ts](src/app/api/sheets/route.ts) | List and add sheets. |
+| [src/app/api/sheets/[id]/route.ts](src/app/api/sheets/%5Bid%5D/route.ts) | Remove a sheet and its rows. |
+| [src/app/api/sheets/[id]/sync/route.ts](src/app/api/sheets/%5Bid%5D/sync/route.ts) | The refresh button. |
+| [src/app/api/rows/route.ts](src/app/api/rows/route.ts) | Search and pagination. |
+| [src/app/api/rows/export/route.ts](src/app/api/rows/export/route.ts) | Streaming CSV export. |
+| [src/components/sheet-manager.tsx](src/components/sheet-manager.tsx) | Sheet picker, add dialog, refresh and remove. |
 | [src/app/page.tsx](src/app/page.tsx) | The single page. |
-| [src/app/providers.tsx](src/app/providers.tsx) | TanStack Query client and cache settings. |
 | [prisma/schema.prisma](prisma/schema.prisma) | Database schema. |
-| [prisma/seed.ts](prisma/seed.ts) | Generates the 10 random seed rows. |
+
+## Look and feel
+
+Fonts and colours come from helium-production. Inter for body text, Gatwick for
+headings (woff2 files in [public/fonts/](public/fonts/)), on the Helium teal
+`#3b787b`, deep green `#033129`, gold `#f5b841` and warm off white `#f5f5f0`.
+
+Light only on purpose. There is no dark block in the CSS.
 
 ## Adding a column later
 
 1. Add it to `COLUMNS` in `src/lib/columns.ts`.
-2. Add the matching field to `model Installation` in `prisma/schema.prisma`.
-3. Map it in `parseInstallationCsv` in `src/lib/csv.ts`.
+2. Add the field to `model Row` in `prisma/schema.prisma`.
+3. Map it in `parseInstallationCsv` in `src/lib/csv.ts` and in `toRowCreate` in
+   `src/lib/sync.ts`.
 4. `npm run db:migrate`
-5. Add it to `TABLE_COLUMNS` or `SEARCHABLE_FIELDS` if it should show in the
-   table or be searchable.
-
-## Checking a sheet before uploading
-
-```bash
-npm run sheet:check -- "path/to/sheet.csv"
-```
-
-Prints how many rows parsed, which headers matched, and which were ignored,
-without writing anything to the database.
+5. Add it to `SEARCHABLE_FIELDS` if it should be searchable.
