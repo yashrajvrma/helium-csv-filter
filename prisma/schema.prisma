@@ -106,3 +106,35 @@ model Row {
   @@index([sheetId, status])
   @@map("rows")
 }
+
+enum GlobalSyncStatus {
+  /// No sync all has ever run.
+  IDLE
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+/// The Sync all button. A single row, id "global", updated in place on every
+/// run. It is the lock that stops two runs overlapping, the source of the one
+/// minute cooldown, and the progress every visitor's button polls.
+model SyncState {
+  id     String           @id @default("global")
+  status GlobalSyncStatus @default(IDLE)
+
+  /// When the current or last run was claimed. Also identifies the run, so a
+  /// run that was given up as dead cannot overwrite a newer one if it wakes up.
+  startedAt DateTime? @map("started_at")
+
+  /// When the last run ended, success or failure. The cooldown counts from here.
+  lastSyncAt DateTime? @map("last_sync_at")
+
+  total  Int @default(0)
+  done   Int @default(0)
+  failed Int @default(0)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("sync_state")
+}

@@ -106,31 +106,39 @@ async function doSync(sheetId: string): Promise<SyncResult> {
     const data = parsed.rows.map((row, i) => toRowCreate(row, sheetId, i));
 
     // Replace wholesale. Nothing here is a system of record, so there is no
-    // reason to reconcile row by row. If any part fails the old rows survive.
-    await prisma.$transaction(
+    // reason to reconcile row by row. Rows and the sheet's own bookkeeping
+    // commit together, so either the whole sheet updates or none of it does.
+    const updated = await prisma.$transaction(
       async (tx) => {
+        // Serialise syncs of the same sheet across every server instance. The
+        // in-memory inFlight map only covers one process, and on Vercel a Sync
+        // all step and a Refresh click can land on different ones. Without
+        // this, two overlapping replaces can both insert and double the rows.
+        // Released automatically when the transaction ends.
+        await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(${sheetId}))`;
+
         await tx.row.deleteMany({ where: { sheetId } });
         for (let i = 0; i < data.length; i += CHUNK_SIZE) {
           await tx.row.createMany({ data: data.slice(i, i + CHUNK_SIZE) });
         }
+
+        return tx.sheet.update({
+          where: { id: sheetId },
+          data: {
+            // The name always mirrors the sheet, so renaming a tab in Google
+            // and hitting Refresh renames it here too.
+            ...(title ? { name: title } : {}),
+            syncStatus: "READY",
+            syncError: null,
+            lastSyncedAt: new Date(),
+            rowCount: data.length,
+            skippedNoKit: parsed.skippedNoKit,
+            duplicates: parsed.duplicateInFile,
+          },
+        });
       },
       { timeout: TX_TIMEOUT_MS, maxWait: TX_MAX_WAIT_MS },
     );
-
-    const updated = await prisma.sheet.update({
-      where: { id: sheetId },
-      data: {
-        // The name always mirrors the sheet, so renaming a tab in Google and
-        // hitting Refresh renames it here too.
-        ...(title ? { name: title } : {}),
-        syncStatus: "READY",
-        syncError: null,
-        lastSyncedAt: new Date(),
-        rowCount: data.length,
-        skippedNoKit: parsed.skippedNoKit,
-        duplicates: parsed.duplicateInFile,
-      },
-    });
 
     const missingHeaders = missingLabels(parsed.matchedHeaders);
 

@@ -19,6 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { SheetManager, timeAgo, type Sheet } from "@/components/sheet-manager";
+import { SyncAllButton } from "@/components/sync-all-button";
 import { LABELS, TABLE_COLUMNS, type FieldKey } from "@/lib/columns";
 
 interface Row {
@@ -167,14 +168,17 @@ export default function Home() {
 
   return (
     <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-8 sm:px-6 lg:px-8">
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Installation Records
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Add a Google Sheets link once, then search it. Hit refresh to pull the
-          latest from the sheet.
-        </p>
+      <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Installation Records
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Add a Google Sheets link once, then search it. Hit refresh to pull
+            the latest from the sheet.
+          </p>
+        </div>
+        <SyncAllButton disabled={noSheets} />
       </header>
 
       <Card className="mb-6">

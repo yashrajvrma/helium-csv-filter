@@ -16,8 +16,18 @@ npm run dev
 
 Open http://localhost:3000, open the sheet picker, and paste a link.
 
-`DATABASE_URL` lives in `.env`. There are no other secrets: reading a public
-sheet needs no Google credentials at all.
+`DATABASE_URL` lives in `.env`. Reading a public sheet needs no Google
+credentials at all.
+
+**Sync all needs Inngest.** Locally, add `INNGEST_DEV=1` to `.env` and run the
+Inngest Dev Server next to the app:
+
+```bash
+npx inngest-cli@latest dev -u http://localhost:3000/api/inngest
+```
+
+In production, install the Inngest integration on the Vercel project. It sets
+`INNGEST_EVENT_KEY` and `INNGEST_SIGNING_KEY`.
 
 | Command | What it does |
 | --- | --- |
@@ -77,8 +87,43 @@ There is no automatic re-sync. Detecting that a sheet changed without
 downloading it needs the Drive API's `modifiedTime`, which needs credentials.
 Until then, polling would mean re-downloading every sheet on a timer.
 
-Concurrent refreshes of the same sheet are collapsed into one run, so two people
-hitting the button at once cannot race two wholesale replaces over each other.
+Two syncs of the same sheet never overlap. The transaction takes a Postgres
+advisory lock on the sheet id first, so a second sync waits for the first to
+commit instead of running alongside it. This holds across server instances,
+which matters on Vercel: a Sync all step and a Refresh click can land on
+different ones. Without it, two overlapping replaces both insert and the sheet
+ends up with its rows twice. That was reproduced, a 50 row sheet came out with
+100 rows, and the lock brings it back to 50.
+
+Rows and the sheet's bookkeeping (row count, last synced time, name) commit in
+the same transaction, so a sheet either updates completely or not at all.
+
+### Sync all
+
+One button beside the page title syncs every registered sheet in the background
+on [Inngest](https://www.inngest.com), because 30 plus sheets back to back would
+exceed a single Vercel function's time limit. Each sheet is its own Inngest
+step, and so its own request with its own time budget.
+
+- **Three sheets at a time.** Google export is the slow part and parallelises
+  well.
+- **One run at a time, for everyone.** State lives in a single `sync_state` row.
+  Starting a run is one conditional `UPDATE`, so ten simultaneous clicks start
+  exactly one run and the other nine are told a sync is already running.
+- **One minute cooldown**, counted from when the last run ended, success or
+  failure. Clicking inside it shows how many seconds are left.
+- **A failing sheet does not fail the run.** Sharing problems and missing
+  columns are recorded straight away. Anything else is retried twice first. The
+  run still ends as a success, with the failure count in the closing toast and a
+  warning icon on the sheet in the picker.
+- **Progress for every visitor.** The button polls every 2 seconds during a run
+  and shows "Syncing 12 of 33". Other visitors pick up a new run within 15
+  seconds.
+- **No permanent lockout.** If the event never reaches Inngest the claim is
+  released at once. If the run itself breaks, Inngest's failure handler ends it.
+  A run still pending after 15 minutes is treated as dead.
+- **Individual Refresh buttons keep working** during a Sync all. The per sheet
+  lock makes that safe.
 
 ### Performance
 
@@ -192,12 +237,18 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing and CSV fetching. |
 | [src/lib/sync.ts](src/lib/sync.ts) | The refresh: fetch, parse, replace, bookkeeping. |
 | [src/lib/search.ts](src/lib/search.ts) | Shared search and sheet scoping clauses. |
+| [src/lib/sync-all.ts](src/lib/sync-all.ts) | Sync all lock, cooldown and progress, on the single `sync_state` row. |
+| [src/inngest/client.ts](src/inngest/client.ts) | Inngest client and event name. |
+| [src/inngest/sync-all.ts](src/inngest/sync-all.ts) | The background job: one step per sheet, three at a time. |
 | [src/lib/prisma.ts](src/lib/prisma.ts) | Prisma client. |
 | [src/app/api/sheets/route.ts](src/app/api/sheets/route.ts) | List and add sheets. |
 | [src/app/api/sheets/[id]/route.ts](src/app/api/sheets/%5Bid%5D/route.ts) | Remove a sheet and its rows. |
 | [src/app/api/sheets/[id]/sync/route.ts](src/app/api/sheets/%5Bid%5D/sync/route.ts) | The refresh button. |
 | [src/app/api/rows/route.ts](src/app/api/rows/route.ts) | Search and pagination. |
 | [src/app/api/rows/export/route.ts](src/app/api/rows/export/route.ts) | Streaming CSV export. |
+| [src/app/api/sync-all/route.ts](src/app/api/sync-all/route.ts) | Start a Sync all, or read its progress. |
+| [src/app/api/inngest/route.ts](src/app/api/inngest/route.ts) | The endpoint Inngest calls to run each step. |
+| [src/components/sync-all-button.tsx](src/components/sync-all-button.tsx) | The Sync all button, polling and toasts. |
 | [src/components/sheet-manager.tsx](src/components/sheet-manager.tsx) | Sheet picker, add dialog, refresh and remove. |
 | [src/app/page.tsx](src/app/page.tsx) | The single page. |
 | [prisma/schema.prisma](prisma/schema.prisma) | Database schema. |
