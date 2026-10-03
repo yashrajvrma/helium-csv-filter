@@ -35,6 +35,7 @@ In production, install the Inngest integration on the Vercel project. It sets
 | `npm run sheet:template` | Regenerates the template CSV after a column change. |
 | `npm run sheet:check -- "sheet.csv"` | Dry-runs a local CSV, reports what would map, writes nothing. |
 | `npm run sync:test -- "sheet.csv"` | Loads a local CSV through the real sync write path, for throughput checks. |
+| `npm run tabs:backfill` | Lists the tabs every registered spreadsheet is missing, writes nothing. Add `-- --apply` to add them, the same as pasting each link again. |
 
 ## How it works
 
