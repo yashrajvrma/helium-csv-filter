@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -9,8 +9,10 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -136,7 +138,15 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [pendingRemoval, setPendingRemoval] = useState<Sheet | null>(null);
+  const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
+
+  /** Opening fresh shows every sheet again, rather than a leftover search. */
+  function openPicker(open: boolean) {
+    setPickerOpen(open);
+    if (!open) setFilter("");
+  }
 
   function refreshAll() {
     void queryClient.invalidateQueries({ queryKey: ["sheets"] });
@@ -211,6 +221,35 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
             ? (sheets.find((s) => s.id === selected[0])?.name ?? "1 sheet")
             : `${selected.length} of ${sheets.length} sheets`;
 
+  // Every word has to appear somewhere in the name, in any order, so
+  // "jaipur amazon" finds "JAIPUR INSTALLATIONS - ANUP JI - Amazon Calls".
+  const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = words.length > 0;
+  const visible = filtering
+    ? sheets.filter((s) => {
+        const name = s.name.toLowerCase();
+        return words.every((word) => name.includes(word));
+      })
+    : sheets;
+  const visibleIds = visible.map((s) => s.id);
+
+  // While searching, Select all and Clear act on the matching sheets only,
+  // and leave the rest of the selection as it was.
+  const allVisibleSelected =
+    visible.length > 0 && visibleIds.every((id) => selected.includes(id));
+  const noneVisibleSelected = !visibleIds.some((id) => selected.includes(id));
+
+  function selectVisible() {
+    onSelectedChange([
+      ...selected,
+      ...visibleIds.filter((id) => !selected.includes(id)),
+    ]);
+  }
+
+  function clearVisible() {
+    onSelectedChange(selected.filter((id) => !visibleIds.includes(id)));
+  }
+
   function toggle(id: string) {
     onSelectedChange(
       selected.includes(id)
@@ -223,7 +262,7 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
 
   return (
     <>
-      <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+      <Popover open={pickerOpen} onOpenChange={openPicker}>
         <PopoverTrigger asChild>
           <Button variant="outline" className="justify-between sm:w-80" title={label}>
             <span className="truncate">{label}</span>
@@ -233,6 +272,11 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
         <PopoverContent
           align="start"
           className="w-xl max-w-[calc(100vw-2rem)] p-0"
+          // Land in the search box, so typing filters straight away.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            filterRef.current?.focus();
+          }}
         >
           <div className="flex items-center justify-between border-b px-3 py-2">
             <span className="text-sm font-medium">Search in</span>
@@ -240,21 +284,48 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => onSelectedChange(sheets.map((s) => s.id))}
-                disabled={allSelected || sheets.length === 0}
+                onClick={selectVisible}
+                disabled={allVisibleSelected || visible.length === 0}
               >
                 Select all
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => onSelectedChange([])}
-                disabled={selected.length === 0}
+                onClick={clearVisible}
+                disabled={noneVisibleSelected}
               >
                 Clear
               </Button>
             </div>
           </div>
+
+          {sheets.length > 0 ? (
+            <div className="relative border-b">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                ref={filterRef}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Find a sheet by name"
+                aria-label="Find a sheet by name"
+                className="h-9 w-full bg-transparent pl-9 pr-9 text-sm outline-none placeholder:text-muted-foreground"
+              />
+              {filter ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilter("");
+                    filterRef.current?.focus();
+                  }}
+                  aria-label="Clear sheet search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="max-h-80 overflow-y-auto p-1">
             {sheets.length === 0 ? (
@@ -263,7 +334,13 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
               </p>
             ) : null}
 
-            {sheets.map((sheet) => (
+            {sheets.length > 0 && visible.length === 0 ? (
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+                No sheets match &quot;{filter.trim()}&quot;.
+              </p>
+            ) : null}
+
+            {visible.map((sheet) => (
               <div
                 key={sheet.id}
                 className="flex items-start gap-2 rounded-md px-2 py-2 hover:bg-muted"
