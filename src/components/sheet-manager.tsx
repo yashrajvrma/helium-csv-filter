@@ -39,6 +39,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import type { AddSheetResponse } from "@/lib/sheets";
 
 export interface Sheet {
   id: string;
@@ -78,6 +79,58 @@ function plural(value: number, unit: string): string {
   return value + " " + unit + (value === 1 ? "" : "s") + " ago";
 }
 
+function count(value: number, unit: string): string {
+  return value.toLocaleString() + " " + unit + (value === 1 ? "" : "s");
+}
+
+/** "Summary, Pivot and 3 more", so a big spreadsheet does not flood the toast. */
+function nameList(names: string[], max = 4): string {
+  if (names.length <= max) return names.join(", ");
+  return names.slice(0, max).join(", ") + " and " + (names.length - max) + " more";
+}
+
+/** One toast for the whole link: what came in, what was skipped, what broke. */
+function announceAdd(json: AddSheetResponse) {
+  const { added, skipped, failed, alreadyAdded, spreadsheet } = json;
+
+  const notes: string[] = [];
+  if (skipped.length > 0) {
+    notes.push(
+      `Skipped ${count(skipped.length, "tab")} with no Kit No. column: ${nameList(skipped.map((t) => t.name))}.`,
+    );
+  }
+  if (alreadyAdded > 0) {
+    notes.push(`${count(alreadyAdded, "tab")} already added.`);
+  }
+  const description = notes.join(" ") || undefined;
+
+  if (added.length === 0) {
+    toast.error(
+      failed.length === 0
+        ? `No tabs with a Kit No. column found in ${spreadsheet}.`
+        : `Could not add any tabs from ${spreadsheet}.`,
+      { description },
+    );
+  } else {
+    const rows = added.reduce((sum, tab) => sum + tab.rowCount, 0);
+    toast.success(
+      added.length === 1
+        ? `Added "${added[0].name}" with ${count(rows, "row")}.`
+        : `Added ${count(added.length, "tab")} from ${spreadsheet}, ${count(rows, "row")}.`,
+      { description },
+    );
+  }
+
+  if (failed.length > 0) {
+    toast.warning(
+      `Could not pull ${count(failed.length, "tab")}: ${nameList(failed.map((t) => t.name))}.`,
+      {
+        description: `${failed[0].reason} Add the link again to retry.`,
+      },
+    );
+  }
+}
+
 export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
   const [addOpen, setAddOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -99,19 +152,16 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Could not add that sheet.");
-      return json as {
-        sheet: { id: string; name: string };
-        result: { rowCount: number };
-      };
+      return json as AddSheetResponse;
     },
     onSuccess: (json) => {
-      toast.success(
-        `Added "${json.sheet.name}" with ${json.result.rowCount.toLocaleString()} rows.`,
-      );
+      announceAdd(json);
+      refreshAll();
+      if (json.added.length === 0) return;
+
       setAddOpen(false);
       setUrl("");
-      onSelectedChange([...selected, json.sheet.id]);
-      refreshAll();
+      onSelectedChange([...selected, ...json.added.map((tab) => tab.id)]);
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -175,12 +225,15 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
     <>
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
         <PopoverTrigger asChild>
-          <Button variant="outline" className="justify-between sm:w-64" title={label}>
+          <Button variant="outline" className="justify-between sm:w-80" title={label}>
             <span className="truncate">{label}</span>
             <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-96 p-0">
+        <PopoverContent
+          align="start"
+          className="w-xl max-w-[calc(100vw-2rem)] p-0"
+        >
           <div className="flex items-center justify-between border-b px-3 py-2">
             <span className="text-sm font-medium">Search in</span>
             <div className="flex items-center gap-1">
@@ -225,14 +278,15 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
                   htmlFor={sheet.id}
                   className="min-w-0 flex-1 cursor-pointer"
                 >
-                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                  <span className="flex items-start gap-1.5 text-sm font-medium">
                     {/* Names are long and near identical between tabs of the
-                        same spreadsheet, so the full one has to be reachable. */}
-                    <span className="truncate" title={sheet.name}>
+                        same spreadsheet, so they wrap to a second line, and
+                        the full one is on hover past that. */}
+                    <span className="line-clamp-2 wrap-break-word" title={sheet.name}>
                       {sheet.name}
                     </span>
                     {sheet.syncStatus === "FAILED" ? (
-                      <TriangleAlert className="size-3.5 shrink-0 text-destructive" />
+                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                     ) : null}
                   </span>
                   <span className="block text-xs text-muted-foreground">
@@ -317,8 +371,9 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
               Add a Google Sheet
             </DialogTitle>
             <DialogDescription>
-              Paste the link to the tab you want to search. The sheet must be
-              shared as &quot;Anyone with the link&quot; so it can be read.
+              Paste a link to the sheet. Every tab with a Kit No. column is
+              pulled in. The sheet must be shared as &quot;Anyone with the
+              link&quot; so it can be read.
             </DialogDescription>
           </DialogHeader>
 
@@ -336,8 +391,8 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
                 autoFocus
               />
               <p className="text-xs text-muted-foreground">
-                Copy the URL from the browser while the tab you want is open, so
-                the right tab is picked up.
+                Any tab&apos;s link works. Tabs already added are left as they
+                are, so pasting the same link again picks up new tabs.
               </p>
             </div>
           </div>

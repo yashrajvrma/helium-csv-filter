@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { parseInstallationCsv, type ParsedRow } from "@/lib/csv";
-import { fetchSheetCsv, SheetFetchError } from "@/lib/sheets";
+import { fetchSheetCsv, SheetFetchError, TabSkipError } from "@/lib/sheets";
 import { COLUMNS, type FieldKey } from "@/lib/columns";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -98,9 +98,7 @@ async function doSync(sheetId: string): Promise<SyncResult> {
     const parsed = parseInstallationCsv(csv, sheet.name);
 
     if (!parsed.matchedHeaders.includes("kitNo")) {
-      throw new SheetFetchError(
-        'No "Kit No." column found in that tab. Check you linked the right tab.',
-      );
+      throw new TabSkipError('No "Kit No." column found in that tab.');
     }
 
     const data = parsed.rows.map((row, i) => toRowCreate(row, sheetId, i));

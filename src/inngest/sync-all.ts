@@ -44,6 +44,9 @@ export const syncAllSheets = inngest.createFunction(
 
     const sheetIds = await step.run("load-sheets", async () => {
       const sheets = await prisma.sheet.findMany({
+        // A tab that has never synced is still being added. Adding it pulls it
+        // and drops it if it has no Kit No. column, so leave it alone here.
+        where: { lastSyncedAt: { not: null } },
         select: { id: true },
         orderBy: { createdAt: "asc" },
       });

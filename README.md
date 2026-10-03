@@ -60,6 +60,33 @@ https://docs.google.com/spreadsheets/d/{FILE_ID}/export?format=csv&gid={GID}
 
 No API key, no service account, no Google client library.
 
+### Adding a link pulls every tab
+
+A pasted link brings in every tab of the spreadsheet, whichever tab was open
+when the link was copied. Each tab becomes its own entry in the picker, named
+`{Spreadsheet} - {Tab}`.
+
+The CSV export only returns one tab, so the tab list comes from the
+spreadsheet's public `htmlview` page (`listTabs` in
+[src/lib/sheets.ts](src/lib/sheets.ts)). It is about 50KB with no cell data,
+however big the sheet is. Then each new tab is pulled, three at a time:
+
+- **Already added tabs are left alone.** Pasting the same link again picks up
+  tabs added in Google since.
+- **Tabs with no Kit No. column, or empty tabs, are skipped** (Summary, Pivot,
+  lookup tabs). The toast names them.
+- **A tab that fails for any other reason** (a timeout, say) is not kept, and
+  the toast says to add the link again.
+
+Google does not document `htmlview`. If its markup changes, no tabs are found
+and adding falls back to the one tab in the pasted link, which is how adding
+worked before. Refresh and Sync all never touch `htmlview`, they use the CSV
+export with the stored tab id, so a change there cannot break them.
+
+All of this runs inside the request (`maxDuration` 300 seconds). A spreadsheet
+with several very large tabs could outgrow that, at which point adding moves to
+Inngest like Sync all.
+
 The catch, handled in [src/lib/sheets.ts](src/lib/sheets.ts): a sheet that is
 **not** public does not fail cleanly. Google answers with an HTML sign-in or
 not-found page, which a CSV parser would happily turn into junk rows. So every
@@ -124,6 +151,9 @@ step, and so its own request with its own time budget.
   A run still pending after 15 minutes is treated as dead.
 - **Individual Refresh buttons keep working** during a Sync all. The per sheet
   lock makes that safe.
+- **Tabs still being added are left out.** Only tabs that have synced at least
+  once are picked up, so a run cannot mark a tab failed while adding is still
+  deciding whether to keep it.
 
 ### Performance
 
@@ -234,14 +264,14 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | --- | --- |
 | [src/lib/columns.ts](src/lib/columns.ts) | Column names, aliases and types. The one place to edit when the sheet changes. |
 | [src/lib/csv.ts](src/lib/csv.ts) | CSV parsing, header matching, date and mobile cleanup. |
-| [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing and CSV fetching. |
+| [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing, tab listing and CSV fetching. |
 | [src/lib/sync.ts](src/lib/sync.ts) | The refresh: fetch, parse, replace, bookkeeping. |
 | [src/lib/search.ts](src/lib/search.ts) | Shared search and sheet scoping clauses. |
 | [src/lib/sync-all.ts](src/lib/sync-all.ts) | Sync all lock, cooldown and progress, on the single `sync_state` row. |
 | [src/inngest/client.ts](src/inngest/client.ts) | Inngest client and event name. |
 | [src/inngest/sync-all.ts](src/inngest/sync-all.ts) | The background job: one step per sheet, three at a time. |
 | [src/lib/prisma.ts](src/lib/prisma.ts) | Prisma client. |
-| [src/app/api/sheets/route.ts](src/app/api/sheets/route.ts) | List and add sheets. |
+| [src/app/api/sheets/route.ts](src/app/api/sheets/route.ts) | List sheets, and add a link with every tab in it. |
 | [src/app/api/sheets/[id]/route.ts](src/app/api/sheets/%5Bid%5D/route.ts) | Remove a sheet and its rows. |
 | [src/app/api/sheets/[id]/sync/route.ts](src/app/api/sheets/%5Bid%5D/sync/route.ts) | The refresh button. |
 | [src/app/api/rows/route.ts](src/app/api/rows/route.ts) | Search and pagination. |
