@@ -14,7 +14,8 @@
     "sheet:template": "tsx scripts/make-template.ts",
     "postinstall": "prisma generate",
     "sheet:check": "tsx scripts/check-parse.ts",
-    "sync:test": "tsx scripts/test-sync.ts"
+    "sync:test": "tsx scripts/test-sync.ts",
+    "tabs:backfill": "tsx scripts/backfill-tabs.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",

@@ -1,12 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { syncSheet } from "@/lib/sync";
-import {
-  fetchSheetCsv,
-  parseSheetUrl,
-  SheetFetchError,
-  sheetViewUrl,
-} from "@/lib/sheets";
+import { addTabs, planTabs } from "@/lib/add-tabs";
+import { parseSheetUrl, SheetFetchError } from "@/lib/sheets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +25,12 @@ export async function GET() {
   return NextResponse.json({ sheets });
 }
 
-/** Register a pasted link, then pull it for the first time. */
+/**
+ * Register every tab of a pasted link and pull each one for the first time.
+ *
+ * Runs inside the request for now. A spreadsheet with several very large tabs
+ * could outgrow maxDuration, at which point this moves to Inngest like Sync all.
+ */
 export async function POST(request: Request) {
   let body: { url?: string };
   try {
@@ -42,43 +42,32 @@ export async function POST(request: Request) {
   try {
     const ref = parseSheetUrl(body.url ?? "");
 
-    const existing = await prisma.sheet.findUnique({
-      where: { fileId_gid: { fileId: ref.fileId, gid: ref.gid } },
-    });
-    if (existing) {
+    // If the tab list cannot be read, fall back to the one tab in the link,
+    // which is how adding worked before every tab was pulled.
+    const plan = await planTabs(ref.fileId, ref.gid);
+
+    if (plan.newTabs.length === 0) {
       return NextResponse.json(
-        { error: `That tab is already added as "${existing.name}".` },
+        {
+          error:
+            plan.registered === 1
+              ? "That tab is already added."
+              : `All ${plan.registered} tabs from ${plan.title ?? "that sheet"} are already added.`,
+        },
         { status: 409 },
       );
     }
 
-    // Fetch once up front so a bad link fails before anything is stored, and
-    // so the name can come from Google's own download filename, which is
-    // "{Spreadsheet} - {Tab}". The sync that follows refreshes it again.
-    const { title } = await fetchSheetCsv(ref);
+    const response = await addTabs(plan);
 
-    const sheet = await prisma.sheet.create({
-      data: {
-        name: title || "Untitled sheet",
-        url: sheetViewUrl(ref),
-        fileId: ref.fileId,
-        gid: ref.gid,
-      },
-    });
-
-    try {
-      const result = await syncSheet(sheet.id);
-      return NextResponse.json({
-        sheet: { id: sheet.id, name: result.name },
-        result,
-      });
-    } catch (error) {
-      // A sheet that never synced once has nothing worth keeping, and leaving
-      // it behind would put a permanently broken entry in the picker. A later
-      // refresh failing is different: that sheet keeps its rows and its place.
-      await prisma.sheet.delete({ where: { id: sheet.id } });
-      throw error;
+    // One tab and it did not make it: answer with that tab's own error, the
+    // same as adding a single tab always has.
+    const only = response.skipped[0] ?? response.failed[0];
+    if (response.added.length === 0 && plan.newTabs.length === 1 && only) {
+      return NextResponse.json({ error: only.reason }, { status: 400 });
     }
+
+    return NextResponse.json(response);
   } catch (error) {
     if (error instanceof SheetFetchError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

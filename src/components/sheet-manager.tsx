@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -9,8 +9,10 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -39,6 +41,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import type { AddSheetResponse } from "@/lib/sheets";
 
 export interface Sheet {
   id: string;
@@ -78,12 +81,72 @@ function plural(value: number, unit: string): string {
   return value + " " + unit + (value === 1 ? "" : "s") + " ago";
 }
 
+function count(value: number, unit: string): string {
+  return value.toLocaleString() + " " + unit + (value === 1 ? "" : "s");
+}
+
+/** "Summary, Pivot and 3 more", so a big spreadsheet does not flood the toast. */
+function nameList(names: string[], max = 4): string {
+  if (names.length <= max) return names.join(", ");
+  return names.slice(0, max).join(", ") + " and " + (names.length - max) + " more";
+}
+
+/** One toast for the whole link: what came in, what was skipped, what broke. */
+function announceAdd(json: AddSheetResponse) {
+  const { added, skipped, failed, alreadyAdded, spreadsheet } = json;
+
+  const notes: string[] = [];
+  if (skipped.length > 0) {
+    notes.push(
+      `Skipped ${count(skipped.length, "tab")} with no Kit No. column: ${nameList(skipped.map((t) => t.name))}.`,
+    );
+  }
+  if (alreadyAdded > 0) {
+    notes.push(`${count(alreadyAdded, "tab")} already added.`);
+  }
+  const description = notes.join(" ") || undefined;
+
+  if (added.length === 0) {
+    toast.error(
+      failed.length === 0
+        ? `No tabs with a Kit No. column found in ${spreadsheet}.`
+        : `Could not add any tabs from ${spreadsheet}.`,
+      { description },
+    );
+  } else {
+    const rows = added.reduce((sum, tab) => sum + tab.rowCount, 0);
+    toast.success(
+      added.length === 1
+        ? `Added "${added[0].name}" with ${count(rows, "row")}.`
+        : `Added ${count(added.length, "tab")} from ${spreadsheet}, ${count(rows, "row")}.`,
+      { description },
+    );
+  }
+
+  if (failed.length > 0) {
+    toast.warning(
+      `Could not pull ${count(failed.length, "tab")}: ${nameList(failed.map((t) => t.name))}.`,
+      {
+        description: `${failed[0].reason} Add the link again to retry.`,
+      },
+    );
+  }
+}
+
 export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
   const [addOpen, setAddOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [pendingRemoval, setPendingRemoval] = useState<Sheet | null>(null);
+  const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
+
+  /** Opening fresh shows every sheet again, rather than a leftover search. */
+  function openPicker(open: boolean) {
+    setPickerOpen(open);
+    if (!open) setFilter("");
+  }
 
   function refreshAll() {
     void queryClient.invalidateQueries({ queryKey: ["sheets"] });
@@ -99,19 +162,16 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Could not add that sheet.");
-      return json as {
-        sheet: { id: string; name: string };
-        result: { rowCount: number };
-      };
+      return json as AddSheetResponse;
     },
     onSuccess: (json) => {
-      toast.success(
-        `Added "${json.sheet.name}" with ${json.result.rowCount.toLocaleString()} rows.`,
-      );
+      announceAdd(json);
+      refreshAll();
+      if (json.added.length === 0) return;
+
       setAddOpen(false);
       setUrl("");
-      onSelectedChange([...selected, json.sheet.id]);
-      refreshAll();
+      onSelectedChange([...selected, ...json.added.map((tab) => tab.id)]);
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -161,6 +221,35 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
             ? (sheets.find((s) => s.id === selected[0])?.name ?? "1 sheet")
             : `${selected.length} of ${sheets.length} sheets`;
 
+  // Every word has to appear somewhere in the name, in any order, so
+  // "jaipur amazon" finds "JAIPUR INSTALLATIONS - ANUP JI - Amazon Calls".
+  const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = words.length > 0;
+  const visible = filtering
+    ? sheets.filter((s) => {
+        const name = s.name.toLowerCase();
+        return words.every((word) => name.includes(word));
+      })
+    : sheets;
+  const visibleIds = visible.map((s) => s.id);
+
+  // While searching, Select all and Clear act on the matching sheets only,
+  // and leave the rest of the selection as it was.
+  const allVisibleSelected =
+    visible.length > 0 && visibleIds.every((id) => selected.includes(id));
+  const noneVisibleSelected = !visibleIds.some((id) => selected.includes(id));
+
+  function selectVisible() {
+    onSelectedChange([
+      ...selected,
+      ...visibleIds.filter((id) => !selected.includes(id)),
+    ]);
+  }
+
+  function clearVisible() {
+    onSelectedChange(selected.filter((id) => !visibleIds.includes(id)));
+  }
+
   function toggle(id: string) {
     onSelectedChange(
       selected.includes(id)
@@ -173,35 +262,70 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
 
   return (
     <>
-      <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+      <Popover open={pickerOpen} onOpenChange={openPicker}>
         <PopoverTrigger asChild>
-          <Button variant="outline" className="justify-between sm:w-64" title={label}>
+          <Button variant="outline" className="justify-between sm:w-80" title={label}>
             <span className="truncate">{label}</span>
             <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-96 p-0">
+        <PopoverContent
+          align="start"
+          className="w-xl max-w-[calc(100vw-2rem)] p-0"
+          // Land in the search box, so typing filters straight away.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            filterRef.current?.focus();
+          }}
+        >
           <div className="flex items-center justify-between border-b px-3 py-2">
             <span className="text-sm font-medium">Search in</span>
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => onSelectedChange(sheets.map((s) => s.id))}
-                disabled={allSelected || sheets.length === 0}
+                onClick={selectVisible}
+                disabled={allVisibleSelected || visible.length === 0}
               >
                 Select all
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => onSelectedChange([])}
-                disabled={selected.length === 0}
+                onClick={clearVisible}
+                disabled={noneVisibleSelected}
               >
                 Clear
               </Button>
             </div>
           </div>
+
+          {sheets.length > 0 ? (
+            <div className="relative border-b">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                ref={filterRef}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Find a sheet by name"
+                aria-label="Find a sheet by name"
+                className="h-9 w-full bg-transparent pl-9 pr-9 text-sm outline-none placeholder:text-muted-foreground"
+              />
+              {filter ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilter("");
+                    filterRef.current?.focus();
+                  }}
+                  aria-label="Clear sheet search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="max-h-80 overflow-y-auto p-1">
             {sheets.length === 0 ? (
@@ -210,7 +334,13 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
               </p>
             ) : null}
 
-            {sheets.map((sheet) => (
+            {sheets.length > 0 && visible.length === 0 ? (
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+                No sheets match &quot;{filter.trim()}&quot;.
+              </p>
+            ) : null}
+
+            {visible.map((sheet) => (
               <div
                 key={sheet.id}
                 className="flex items-start gap-2 rounded-md px-2 py-2 hover:bg-muted"
@@ -225,14 +355,15 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
                   htmlFor={sheet.id}
                   className="min-w-0 flex-1 cursor-pointer"
                 >
-                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                  <span className="flex items-start gap-1.5 text-sm font-medium">
                     {/* Names are long and near identical between tabs of the
-                        same spreadsheet, so the full one has to be reachable. */}
-                    <span className="truncate" title={sheet.name}>
+                        same spreadsheet, so they wrap to a second line, and
+                        the full one is on hover past that. */}
+                    <span className="line-clamp-2 wrap-break-word" title={sheet.name}>
                       {sheet.name}
                     </span>
                     {sheet.syncStatus === "FAILED" ? (
-                      <TriangleAlert className="size-3.5 shrink-0 text-destructive" />
+                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                     ) : null}
                   </span>
                   <span className="block text-xs text-muted-foreground">
@@ -317,8 +448,9 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
               Add a Google Sheet
             </DialogTitle>
             <DialogDescription>
-              Paste the link to the tab you want to search. The sheet must be
-              shared as &quot;Anyone with the link&quot; so it can be read.
+              Paste a link to the sheet. Every tab with a Kit No. column is
+              pulled in. The sheet must be shared as &quot;Anyone with the
+              link&quot; so it can be read.
             </DialogDescription>
           </DialogHeader>
 
@@ -336,8 +468,8 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
                 autoFocus
               />
               <p className="text-xs text-muted-foreground">
-                Copy the URL from the browser while the tab you want is open, so
-                the right tab is picked up.
+                Any tab&apos;s link works. Tabs already added are left as they
+                are, so pasting the same link again picks up new tabs.
               </p>
             </div>
           </div>
