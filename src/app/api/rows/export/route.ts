@@ -33,7 +33,9 @@ export async function GET(request: Request) {
   const where = buildWhere(q, sheetIds);
 
   const encoder = new TextEncoder();
-  const header = COLUMNS.map((c) => csvCell(c.label)).join(",") + "\r\n";
+  // Same columns as the results table, Sheet last, as on screen.
+  const header =
+    [...COLUMNS.map((c) => c.label), "Sheet"].map(csvCell).join(",") + "\r\n";
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -47,14 +49,18 @@ export async function GET(request: Request) {
             orderBy: { id: "asc" },
             take: BATCH,
             ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+            include: { sheet: { select: { name: true } } },
           });
           if (batch.length === 0) break;
 
           const chunk = batch
             .map((row) =>
-              COLUMNS.map((c) =>
-                csvCell((row as Record<string, unknown>)[c.key]),
-              ).join(","),
+              [
+                ...COLUMNS.map((c) =>
+                  csvCell((row as Record<string, unknown>)[c.key]),
+                ),
+                csvCell(row.sheet.name),
+              ].join(","),
             )
             .join("\r\n");
 
