@@ -145,10 +145,10 @@ export async function abandonClaim(startedAt: Date) {
  * nothing instead of scribbling over the new run's progress.
  */
 
-export async function setRunTotal(startedAt: Date, total: number) {
+export async function setRunTotal(startedAt: Date, total: number, done = 0) {
   await prisma.syncState.updateMany({
     where: { id: ROW_ID, startedAt },
-    data: { total },
+    data: { total, done },
   });
 }
 

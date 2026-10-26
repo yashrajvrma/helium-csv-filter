@@ -72,8 +72,8 @@ spreadsheet's public `htmlview` page (`listTabs` in
 [src/lib/sheets.ts](src/lib/sheets.ts)). It is about 50KB with no cell data,
 however big the sheet is. Then each new tab is pulled, three at a time:
 
-- **Already added tabs are left alone.** Pasting the same link again picks up
-  tabs added in Google since.
+- **Already added tabs are left alone.** Pasting the same link again, or
+  running Sync all, picks up tabs added in Google since.
 - **Tabs with no Kit No. column, or empty tabs, are skipped** (Summary, Pivot,
   lookup tabs). The toast names them.
 - **A tab that fails for any other reason** (a timeout, say) is not kept, and
@@ -81,8 +81,9 @@ however big the sheet is. Then each new tab is pulled, three at a time:
 
 Google does not document `htmlview`. If its markup changes, no tabs are found
 and adding falls back to the one tab in the pasted link, which is how adding
-worked before. Refresh and Sync all never touch `htmlview`, they use the CSV
-export with the stored tab id, so a change there cannot break them.
+worked before. Refresh never touches `htmlview`. Sync all reads it only to look
+for new tabs; if it cannot, it finds none and syncs the existing tabs from the
+CSV export with their stored tab ids, so a change there cannot break syncing.
 
 All of this runs inside the request (`maxDuration` 300 seconds). A spreadsheet
 with several very large tabs could outgrow that, at which point adding moves to
@@ -133,6 +134,10 @@ on [Inngest](https://www.inngest.com), because 30 plus sheets back to back would
 exceed a single Vercel function's time limit. Each sheet is its own Inngest
 step, and so its own request with its own time budget.
 
+- **New tabs first.** Each registered spreadsheet's tab list is read and any
+  tab added in Google since is added, exactly as pasting the link again would,
+  skipping tabs with no Kit No. column. Those tabs are pulled while being added,
+  so they count as done and are not downloaded a second time.
 - **Three sheets at a time.** Google export is the slow part and parallelises
   well.
 - **One run at a time, for everyone.** State lives in a single `sync_state` row.
