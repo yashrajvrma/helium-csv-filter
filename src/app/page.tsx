@@ -5,7 +5,6 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Search,
-  Download,
   ChevronLeft,
   ChevronRight,
   CircleDot,
@@ -30,6 +29,7 @@ import { SheetManager, timeAgo, type Sheet } from "@/components/sheet-manager";
 import { SyncAllButton } from "@/components/sync-all-button";
 import { ValueFilter } from "@/components/value-filter";
 import { DateRangeFilter } from "@/components/date-range-filter";
+import { ExportDialog } from "@/components/export-dialog";
 import { LABELS, TABLE_COLUMNS, type FieldKey } from "@/lib/columns";
 import type { Filters } from "@/lib/search";
 import type {
@@ -41,6 +41,7 @@ interface Row {
   id: number;
   kitNo: string;
   sheetName: string;
+  sheetUrl: string;
   [key: string]: string | number | null;
 }
 
@@ -248,8 +249,8 @@ export default function Home() {
       filters.install.from,
   );
 
-  const exportHref =
-    "/api/rows/export?q=" +
+  const exportQuery =
+    "q=" +
     encodeURIComponent(debouncedQuery) +
     sheetParams(selected) +
     filterParams(filters);
@@ -303,22 +304,7 @@ export default function Home() {
               ) : null}
             </div>
 
-            {/* Rendered as a real button when there is nothing to export.
-                `disabled` on an asChild Button lands on the <a>, which ignores
-                it, leaving the link clickable while looking disabled. */}
-            {canExport ? (
-              <Button asChild variant="outline">
-                <a href={exportHref} download>
-                  <Download className="size-4" />
-                  Export CSV
-                </a>
-              </Button>
-            ) : (
-              <Button variant="outline" disabled>
-                <Download className="size-4" />
-                Export CSV
-              </Button>
-            )}
+            <ExportDialog query={exportQuery} disabled={!canExport} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -522,7 +508,15 @@ export default function Home() {
                           );
                         })}
                         <TableCell className="border-b text-muted-foreground">
-                          {row.sheetName}
+                          <a
+                            href={row.sheetUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Open this tab in Google Sheets"
+                            className="hover:text-foreground hover:underline underline-offset-2"
+                          >
+                            {row.sheetName}
+                          </a>
                         </TableCell>
                       </TableRow>
                     ))

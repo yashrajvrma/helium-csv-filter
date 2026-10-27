@@ -260,9 +260,26 @@ per page and the table shows all 23 columns plus which sheet each row came from.
 
 ## Export
 
-Exports whatever the current search and sheet selection produce, not just the
-visible page. Streamed in batches of 2000 so a large export never holds the
-whole result set in memory. Dates come out as `DD-MM-YYYY`.
+Exports whatever the current search, sheet selection and filters produce, not
+just the visible page. The Export button asks for one of two formats:
+
+- **Single file (.csv).** Every row in one sheet, with a Sheet column. Dates
+  come out as `DD-MM-YYYY`.
+- **Tab per sheet (.xlsx).** One workbook per Google spreadsheet, one tab per
+  sheet, named after the Google tab (D2C, REPAIR). One spreadsheet downloads as
+  its .xlsx, two or more as a .zip of them. Tabs with no rows after filtering
+  are left out. Cells keep their types: text stays text, so leading zeros
+  survive and nothing runs as a formula, and dates are real dates.
+
+Both stream in batches of 2000 straight to the browser, so memory stays flat
+and the download starts at once. Nothing is stored on the server. Writing
+50k rows of workbook takes a couple of seconds, far inside the 300 second
+limit, so neither needs a background job.
+
+The spreadsheet title and tab name are split out of the sheet name,
+`{Spreadsheet} - {Tab}`, by finding the prefix every tab of that spreadsheet
+shares. Excel caps tab names at 31 characters and rejects `[]:*?/\`, so longer
+names are cut and those characters replaced.
 
 ## Layout
 
@@ -283,12 +300,15 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | [src/app/api/rows/route.ts](src/app/api/rows/route.ts) | Search and pagination. |
 | [src/app/api/filter-options/route.ts](src/app/api/filter-options/route.ts) | Cities and statuses in the selected sheets, case variants merged, for the filters. |
 | [src/app/api/rows/export/route.ts](src/app/api/rows/export/route.ts) | Streaming CSV export. |
+| [src/app/api/rows/export/xlsx/route.ts](src/app/api/rows/export/xlsx/route.ts) | Tab per sheet export, an .xlsx or a .zip of them, streamed. |
+| [src/lib/export-xlsx.ts](src/lib/export-xlsx.ts) | Groups sheets into one workbook per spreadsheet, names tabs and files, writes rows. |
 | [src/app/api/sync-all/route.ts](src/app/api/sync-all/route.ts) | Start a Sync all, or read its progress. |
 | [src/app/api/inngest/route.ts](src/app/api/inngest/route.ts) | The endpoint Inngest calls to run each step. |
 | [src/components/sync-all-button.tsx](src/components/sync-all-button.tsx) | The Sync all button, polling and toasts. |
 | [src/components/sheet-manager.tsx](src/components/sheet-manager.tsx) | Sheet picker, add dialog, refresh and remove. |
 | [src/components/value-filter.tsx](src/components/value-filter.tsx) | City and status filters, a searchable single pick. |
 | [src/components/date-range-filter.tsx](src/components/date-range-filter.tsx) | Delivery and install date filters, shadcn's range date picker. |
+| [src/components/export-dialog.tsx](src/components/export-dialog.tsx) | Export button and the CSV or tab per sheet choice. |
 | [src/app/page.tsx](src/app/page.tsx) | The single page. |
 | [prisma/schema.prisma](prisma/schema.prisma) | Database schema. |
 

@@ -31,12 +31,17 @@ export async function GET(request: Request) {
       orderBy: [{ sheetId: "asc" }, { rowIndex: "asc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
-      include: { sheet: { select: { name: true } } },
+      include: { sheet: { select: { name: true, url: true } } },
     }),
   ]);
 
   return NextResponse.json({
-    rows: rows.map(({ sheet, ...row }) => ({ ...row, sheetName: sheet.name })),
+    // The url is for the table's link to the source tab. Exports leave it out.
+    rows: rows.map(({ sheet, ...row }) => ({
+      ...row,
+      sheetName: sheet.name,
+      sheetUrl: sheet.url,
+    })),
     total,
     page,
     pageSize,
