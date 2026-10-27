@@ -151,6 +151,7 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
   function refreshAll() {
     void queryClient.invalidateQueries({ queryKey: ["sheets"] });
     void queryClient.invalidateQueries({ queryKey: ["rows"] });
+    void queryClient.invalidateQueries({ queryKey: ["filter-options"] });
   }
 
   const addSheet = useMutation({

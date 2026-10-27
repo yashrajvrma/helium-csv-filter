@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
   buildWhere,
+  readFilters,
   readSheetIds,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
     Math.max(1, Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE),
   );
 
-  const where = buildWhere(q, sheetIds);
+  const where = buildWhere(q, sheetIds, readFilters(searchParams));
 
   const [total, rows] = await Promise.all([
     prisma.row.count({ where }),

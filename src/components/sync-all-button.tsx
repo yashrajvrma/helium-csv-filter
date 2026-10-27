@@ -71,6 +71,7 @@ export function SyncAllButton({ disabled }: Props) {
     if (wasRunning.current && !running && state) {
       void queryClient.invalidateQueries({ queryKey: ["sheets"] });
       void queryClient.invalidateQueries({ queryKey: ["rows"] });
+      void queryClient.invalidateQueries({ queryKey: ["filter-options"] });
 
       if (state.status === "FAILED") {
         toast.error(

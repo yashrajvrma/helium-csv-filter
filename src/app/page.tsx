@@ -3,7 +3,15 @@
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Search, Download, ChevronLeft, ChevronRight, X } from "lucide-react";
+import {
+  Search,
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  CircleDot,
+  MapPin,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +28,14 @@ import {
 } from "@/components/ui/table";
 import { SheetManager, timeAgo, type Sheet } from "@/components/sheet-manager";
 import { SyncAllButton } from "@/components/sync-all-button";
+import { ValueFilter } from "@/components/value-filter";
+import { DateRangeFilter } from "@/components/date-range-filter";
 import { LABELS, TABLE_COLUMNS, type FieldKey } from "@/lib/columns";
+import type { Filters } from "@/lib/search";
+import type {
+  FilterOption,
+  FilterOptions,
+} from "@/app/api/filter-options/route";
 
 interface Row {
   id: number;
@@ -71,6 +86,34 @@ function sheetParams(selected: string[]): string {
   return selected.length > 0 ? "&sheetId=" + selected.join(",") : "";
 }
 
+/** Every filter open. Kept here so the page does not bundle the search module. */
+const NO_FILTERS: Filters = {
+  city: null,
+  status: null,
+  delivery: { from: null, to: null },
+  install: { from: null, to: null },
+};
+
+function filterParams(filters: Filters): string {
+  const params: [string, string | null][] = [
+    ["city", filters.city],
+    ["status", filters.status],
+    ["deliveryFrom", filters.delivery.from],
+    ["deliveryTo", filters.delivery.to],
+    ["installFrom", filters.install.from],
+    ["installTo", filters.install.to],
+  ];
+  return params
+    .filter(([, value]) => value)
+    .map(([key, value]) => "&" + key + "=" + encodeURIComponent(value!))
+    .join("");
+}
+
+/** Whether a picked value is still among the options, ignoring case. */
+function hasOption(options: FilterOption[], value: string): boolean {
+  return options.some((o) => o.name.toLowerCase() === value.toLowerCase());
+}
+
 export default function Home() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -83,6 +126,9 @@ export default function Home() {
    */
   const [selectedState, setSelectedState] = useState<string[] | null>(null);
 
+  /** The city, status and date pickers. null means every value. */
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(query.trim());
@@ -94,6 +140,11 @@ export default function Home() {
   /** Changing which sheets are in scope invalidates the current page number. */
   function selectSheets(ids: string[]) {
     setSelectedState(ids);
+    setPage(1);
+  }
+
+  function selectFilter<K extends keyof Filters>(key: K, value: Filters[K]) {
+    setFilters((f) => ({ ...f, [key]: value }));
     setPage(1);
   }
 
@@ -113,8 +164,41 @@ export default function Home() {
   const selected = selectedState ?? sheets.map((s) => s.id);
   const nothingSelected = sheets.length > 0 && selected.length === 0;
 
+  const optionsQuery = useQuery({
+    queryKey: ["filter-options", selected],
+    queryFn: async ({ signal }): Promise<FilterOptions> => {
+      const res = await fetch(
+        "/api/filter-options?" + sheetParams(selected).slice(1),
+        { signal },
+      );
+      if (!res.ok) throw new Error("Could not load the filters.");
+      return res.json();
+    },
+    placeholderData: keepPreviousData,
+    enabled: selected.length > 0,
+  });
+
+  const cities = nothingSelected ? [] : (optionsQuery.data?.cities ?? []);
+  const statuses = nothingSelected ? [] : (optionsQuery.data?.statuses ?? []);
+  const optionsLoading = optionsQuery.isPending && selected.length > 0;
+
+  // A value picked earlier may not be in the sheets selected now. Drop it
+  // rather than leave an empty table with no obvious reason. Done while
+  // rendering, React's pattern for adjusting state when its inputs change.
+  if (optionsQuery.isSuccess && !optionsQuery.isPlaceholderData) {
+    const staleCity = filters.city && !hasOption(cities, filters.city);
+    const staleStatus = filters.status && !hasOption(statuses, filters.status);
+    if (staleCity || staleStatus) {
+      setFilters({
+        ...filters,
+        city: staleCity ? null : filters.city,
+        status: staleStatus ? null : filters.status,
+      });
+    }
+  }
+
   const rowsQuery = useQuery({
-    queryKey: ["rows", debouncedQuery, selected, page],
+    queryKey: ["rows", debouncedQuery, selected, filters, page],
     queryFn: async ({ signal }): Promise<RowsResponse> => {
       const params = new URLSearchParams({
         page: String(page),
@@ -123,7 +207,7 @@ export default function Home() {
       if (debouncedQuery) params.set("q", debouncedQuery);
 
       const res = await fetch(
-        "/api/rows?" + params.toString() + sheetParams(selected),
+        "/api/rows?" + params.toString() + sheetParams(selected) + filterParams(filters),
         { signal },
       );
       if (!res.ok) throw new Error("Could not load the records.");
@@ -157,10 +241,18 @@ export default function Home() {
     .filter((v): v is string => Boolean(v))
     .sort()[0] ?? null;
 
+  const filtering = Boolean(
+    filters.city ||
+      filters.status ||
+      filters.delivery.from ||
+      filters.install.from,
+  );
+
   const exportHref =
     "/api/rows/export?q=" +
     encodeURIComponent(debouncedQuery) +
-    sheetParams(selected);
+    sheetParams(selected) +
+    filterParams(filters);
 
   // Export sends whatever the current search and selection produce, so with
   // nothing to produce there is nothing to download.
@@ -182,50 +274,101 @@ export default function Home() {
       </header>
 
       <Card className="mb-6">
-        <CardContent className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <SheetManager
-            sheets={sheets}
-            selected={selected}
-            onSelectedChange={selectSheets}
-          />
-
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by kit no, name, mobile, city, serial no, status"
-              className="pl-9 pr-9"
-              disabled={noSheets}
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <SheetManager
+              sheets={sheets}
+              selected={selected}
+              onSelectedChange={selectSheets}
             />
-            {query ? (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            ) : null}
-          </div>
 
-          {/* Rendered as a real button when there is nothing to export.
-              `disabled` on an asChild Button lands on the <a>, which ignores
-              it, leaving the link clickable while looking disabled. */}
-          {canExport ? (
-            <Button asChild variant="outline">
-              <a href={exportHref} download>
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search by kit no, name, mobile, city, serial no, status"
+                className="pl-9 pr-9"
+                disabled={noSheets}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-1 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              ) : null}
+            </div>
+
+            {/* Rendered as a real button when there is nothing to export.
+                `disabled` on an asChild Button lands on the <a>, which ignores
+                it, leaving the link clickable while looking disabled. */}
+            {canExport ? (
+              <Button asChild variant="outline">
+                <a href={exportHref} download>
+                  <Download className="size-4" />
+                  Export CSV
+                </a>
+              </Button>
+            ) : (
+              <Button variant="outline" disabled>
                 <Download className="size-4" />
                 Export CSV
-              </a>
-            </Button>
-          ) : (
-            <Button variant="outline" disabled>
-              <Download className="size-4" />
-              Export CSV
-            </Button>
-          )}
+              </Button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <ValueFilter
+              options={cities}
+              value={filters.city}
+              onChange={(value) => selectFilter("city", value)}
+              noun={{ one: "city", many: "cities" }}
+              icon={MapPin}
+              loading={optionsLoading}
+              disabled={noSheets || nothingSelected}
+            />
+
+            <ValueFilter
+              options={statuses}
+              value={filters.status}
+              onChange={(value) => selectFilter("status", value)}
+              noun={{ one: "status", many: "statuses" }}
+              icon={CircleDot}
+              loading={optionsLoading}
+              disabled={noSheets || nothingSelected}
+            />
+
+            <DateRangeFilter
+              label="Delivery date"
+              value={filters.delivery}
+              onChange={(range) => selectFilter("delivery", range)}
+              disabled={noSheets || nothingSelected}
+            />
+
+            <DateRangeFilter
+              label="Install date"
+              value={filters.install}
+              onChange={(range) => selectFilter("install", range)}
+              disabled={noSheets || nothingSelected}
+            />
+
+            {filtering ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setFilters(NO_FILTERS);
+                  setPage(1);
+                }}
+              >
+                Clear filters
+              </Button>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
 
@@ -295,7 +438,7 @@ export default function Home() {
                     >
                       {nothingSelected
                         ? "No sheets selected. Pick at least one from the list above."
-                        : debouncedQuery
+                        : debouncedQuery || filtering
                           ? "No records match that search."
                           : "This sheet has no rows."}
                     </TableCell>

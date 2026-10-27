@@ -272,7 +272,7 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | [src/lib/csv.ts](src/lib/csv.ts) | CSV parsing, header matching, date and mobile cleanup. |
 | [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing, tab listing and CSV fetching. |
 | [src/lib/sync.ts](src/lib/sync.ts) | The refresh: fetch, parse, replace, bookkeeping. |
-| [src/lib/search.ts](src/lib/search.ts) | Shared search and sheet scoping clauses. |
+| [src/lib/search.ts](src/lib/search.ts) | Shared search, sheet scoping, and the city, status and date filter clauses. |
 | [src/lib/sync-all.ts](src/lib/sync-all.ts) | Sync all lock, cooldown and progress, on the single `sync_state` row. |
 | [src/inngest/client.ts](src/inngest/client.ts) | Inngest client and event name. |
 | [src/inngest/sync-all.ts](src/inngest/sync-all.ts) | The background job: one step per sheet, three at a time. |
@@ -281,11 +281,14 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | [src/app/api/sheets/[id]/route.ts](src/app/api/sheets/%5Bid%5D/route.ts) | Remove a sheet and its rows. |
 | [src/app/api/sheets/[id]/sync/route.ts](src/app/api/sheets/%5Bid%5D/sync/route.ts) | The refresh button. |
 | [src/app/api/rows/route.ts](src/app/api/rows/route.ts) | Search and pagination. |
+| [src/app/api/filter-options/route.ts](src/app/api/filter-options/route.ts) | Cities and statuses in the selected sheets, case variants merged, for the filters. |
 | [src/app/api/rows/export/route.ts](src/app/api/rows/export/route.ts) | Streaming CSV export. |
 | [src/app/api/sync-all/route.ts](src/app/api/sync-all/route.ts) | Start a Sync all, or read its progress. |
 | [src/app/api/inngest/route.ts](src/app/api/inngest/route.ts) | The endpoint Inngest calls to run each step. |
 | [src/components/sync-all-button.tsx](src/components/sync-all-button.tsx) | The Sync all button, polling and toasts. |
 | [src/components/sheet-manager.tsx](src/components/sheet-manager.tsx) | Sheet picker, add dialog, refresh and remove. |
+| [src/components/value-filter.tsx](src/components/value-filter.tsx) | City and status filters, a searchable single pick. |
+| [src/components/date-range-filter.tsx](src/components/date-range-filter.tsx) | Delivery and install date filters, shadcn's range date picker. |
 | [src/app/page.tsx](src/app/page.tsx) | The single page. |
 | [prisma/schema.prisma](prisma/schema.prisma) | Database schema. |
 
