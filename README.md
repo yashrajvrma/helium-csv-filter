@@ -72,8 +72,8 @@ spreadsheet's public `htmlview` page (`listTabs` in
 [src/lib/sheets.ts](src/lib/sheets.ts)). It is about 50KB with no cell data,
 however big the sheet is. Then each new tab is pulled, three at a time:
 
-- **Already added tabs are left alone.** Pasting the same link again picks up
-  tabs added in Google since.
+- **Already added tabs are left alone.** Pasting the same link again, or
+  running Sync all, picks up tabs added in Google since.
 - **Tabs with no Kit No. column, or empty tabs, are skipped** (Summary, Pivot,
   lookup tabs). The toast names them.
 - **A tab that fails for any other reason** (a timeout, say) is not kept, and
@@ -81,8 +81,9 @@ however big the sheet is. Then each new tab is pulled, three at a time:
 
 Google does not document `htmlview`. If its markup changes, no tabs are found
 and adding falls back to the one tab in the pasted link, which is how adding
-worked before. Refresh and Sync all never touch `htmlview`, they use the CSV
-export with the stored tab id, so a change there cannot break them.
+worked before. Refresh never touches `htmlview`. Sync all reads it only to look
+for new tabs; if it cannot, it finds none and syncs the existing tabs from the
+CSV export with their stored tab ids, so a change there cannot break syncing.
 
 All of this runs inside the request (`maxDuration` 300 seconds). A spreadsheet
 with several very large tabs could outgrow that, at which point adding moves to
@@ -133,6 +134,10 @@ on [Inngest](https://www.inngest.com), because 30 plus sheets back to back would
 exceed a single Vercel function's time limit. Each sheet is its own Inngest
 step, and so its own request with its own time budget.
 
+- **New tabs first.** Each registered spreadsheet's tab list is read and any
+  tab added in Google since is added, exactly as pasting the link again would,
+  skipping tabs with no Kit No. column. Those tabs are pulled while being added,
+  so they count as done and are not downloaded a second time.
 - **Three sheets at a time.** Google export is the slow part and parallelises
   well.
 - **One run at a time, for everyone.** State lives in a single `sync_state` row.
@@ -255,9 +260,26 @@ per page and the table shows all 23 columns plus which sheet each row came from.
 
 ## Export
 
-Exports whatever the current search and sheet selection produce, not just the
-visible page. Streamed in batches of 2000 so a large export never holds the
-whole result set in memory. Dates come out as `DD-MM-YYYY`.
+Exports whatever the current search, sheet selection and filters produce, not
+just the visible page. The Export button asks for one of two formats:
+
+- **Single file (.csv).** Every row in one sheet, with a Sheet column. Dates
+  come out as `DD-MM-YYYY`.
+- **Tab per sheet (.xlsx).** One workbook per Google spreadsheet, one tab per
+  sheet, named after the Google tab (D2C, REPAIR). One spreadsheet downloads as
+  its .xlsx, two or more as a .zip of them. Tabs with no rows after filtering
+  are left out. Cells keep their types: text stays text, so leading zeros
+  survive and nothing runs as a formula, and dates are real dates.
+
+Both stream in batches of 2000 straight to the browser, so memory stays flat
+and the download starts at once. Nothing is stored on the server. Writing
+50k rows of workbook takes a couple of seconds, far inside the 300 second
+limit, so neither needs a background job.
+
+The spreadsheet title and tab name are split out of the sheet name,
+`{Spreadsheet} - {Tab}`, by finding the prefix every tab of that spreadsheet
+shares. Excel caps tab names at 31 characters and rejects `[]:*?/\`, so longer
+names are cut and those characters replaced.
 
 ## Layout
 
@@ -267,7 +289,7 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | [src/lib/csv.ts](src/lib/csv.ts) | CSV parsing, header matching, date and mobile cleanup. |
 | [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing, tab listing and CSV fetching. |
 | [src/lib/sync.ts](src/lib/sync.ts) | The refresh: fetch, parse, replace, bookkeeping. |
-| [src/lib/search.ts](src/lib/search.ts) | Shared search and sheet scoping clauses. |
+| [src/lib/search.ts](src/lib/search.ts) | Shared search, sheet scoping, and the city, status and date filter clauses. |
 | [src/lib/sync-all.ts](src/lib/sync-all.ts) | Sync all lock, cooldown and progress, on the single `sync_state` row. |
 | [src/inngest/client.ts](src/inngest/client.ts) | Inngest client and event name. |
 | [src/inngest/sync-all.ts](src/inngest/sync-all.ts) | The background job: one step per sheet, three at a time. |
@@ -276,11 +298,17 @@ whole result set in memory. Dates come out as `DD-MM-YYYY`.
 | [src/app/api/sheets/[id]/route.ts](src/app/api/sheets/%5Bid%5D/route.ts) | Remove a sheet and its rows. |
 | [src/app/api/sheets/[id]/sync/route.ts](src/app/api/sheets/%5Bid%5D/sync/route.ts) | The refresh button. |
 | [src/app/api/rows/route.ts](src/app/api/rows/route.ts) | Search and pagination. |
+| [src/app/api/filter-options/route.ts](src/app/api/filter-options/route.ts) | Cities and statuses in the selected sheets, case variants merged, for the filters. |
 | [src/app/api/rows/export/route.ts](src/app/api/rows/export/route.ts) | Streaming CSV export. |
+| [src/app/api/rows/export/xlsx/route.ts](src/app/api/rows/export/xlsx/route.ts) | Tab per sheet export, an .xlsx or a .zip of them, streamed. |
+| [src/lib/export-xlsx.ts](src/lib/export-xlsx.ts) | Groups sheets into one workbook per spreadsheet, names tabs and files, writes rows. |
 | [src/app/api/sync-all/route.ts](src/app/api/sync-all/route.ts) | Start a Sync all, or read its progress. |
 | [src/app/api/inngest/route.ts](src/app/api/inngest/route.ts) | The endpoint Inngest calls to run each step. |
 | [src/components/sync-all-button.tsx](src/components/sync-all-button.tsx) | The Sync all button, polling and toasts. |
 | [src/components/sheet-manager.tsx](src/components/sheet-manager.tsx) | Sheet picker, add dialog, refresh and remove. |
+| [src/components/value-filter.tsx](src/components/value-filter.tsx) | City and status filters, a searchable single pick. |
+| [src/components/date-range-filter.tsx](src/components/date-range-filter.tsx) | Delivery and install date filters, shadcn's range date picker. |
+| [src/components/export-dialog.tsx](src/components/export-dialog.tsx) | Export button and the CSV or tab per sheet choice. |
 | [src/app/page.tsx](src/app/page.tsx) | The single page. |
 | [prisma/schema.prisma](prisma/schema.prisma) | Database schema. |
 

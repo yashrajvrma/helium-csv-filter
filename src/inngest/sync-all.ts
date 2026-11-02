@@ -1,6 +1,7 @@
 import { inngest, SYNC_ALL_EVENT } from "@/inngest/client";
 import { prisma } from "@/lib/prisma";
 import { syncSheet } from "@/lib/sync";
+import { addTabs, planTabs } from "@/lib/add-tabs";
 import { SheetFetchError } from "@/lib/sheets";
 import {
   failRun,
@@ -10,7 +11,8 @@ import {
 } from "@/lib/sync-all";
 
 /**
- * Syncs every registered sheet.
+ * Syncs every registered sheet, after adding any tabs created in Google since
+ * their spreadsheet was added.
  *
  * Each sheet is its own step, and so its own HTTP invocation on Vercel with its
  * own time budget. That is the whole reason this runs on Inngest: 30 plus
@@ -42,7 +44,44 @@ export const syncAllSheets = inngest.createFunction(
   async ({ event, step }) => {
     const startedAt = new Date(event.data.startedAt);
 
+    const fileIds = await step.run("load-spreadsheets", async () => {
+      const files = await prisma.sheet.findMany({
+        where: { lastSyncedAt: { not: null } },
+        distinct: ["fileId"],
+        select: { fileId: true },
+        orderBy: { createdAt: "asc" },
+      });
+      return files.map((f) => f.fileId);
+    });
+
+    // Pick up tabs added in Google since the link was pasted, the same as
+    // pasting it again. Adding a tab pulls it, so the ids come back to be left
+    // out of the sync below rather than downloaded twice.
+    const added = await Promise.all(
+      fileIds.map((fileId) =>
+        step
+          .run(`add-new-tabs-${fileId}`, async () => {
+            try {
+              // No fallback tab: if the list cannot be read there is nothing
+              // to add, and the existing tabs still sync as before.
+              const plan = await planTabs(fileId);
+              if (plan.newTabs.length === 0) return [];
+              const result = await addTabs(plan);
+              return result.added.map((tab) => tab.id);
+            } catch (error) {
+              // Not public or removed. Its tabs fail on their own sync below.
+              if (error instanceof SheetFetchError) return [];
+              throw error;
+            }
+          })
+          // Retries exhausted. Missing a new tab should not stop the sync.
+          .catch(() => [] as string[]),
+      ),
+    );
+    const addedIds = added.flat();
+
     const sheetIds = await step.run("load-sheets", async () => {
+      const skip = new Set(addedIds);
       const sheets = await prisma.sheet.findMany({
         // A tab that has never synced is still being added. Adding it pulls it
         // and drops it if it has no Kit No. column, so leave it alone here.
@@ -50,8 +89,9 @@ export const syncAllSheets = inngest.createFunction(
         select: { id: true },
         orderBy: { createdAt: "asc" },
       });
-      const ids = sheets.map((s) => s.id);
-      await setRunTotal(startedAt, ids.length);
+      const ids = sheets.map((s) => s.id).filter((id) => !skip.has(id));
+      // Tabs added above are already pulled, so they start out as done.
+      await setRunTotal(startedAt, ids.length + addedIds.length, addedIds.length);
       return ids;
     });
 
@@ -85,8 +125,8 @@ export const syncAllSheets = inngest.createFunction(
     // step retried after its increment landed would otherwise count twice.
     const done = results.filter((r) => r.ok).length;
     const counts = {
-      total: sheetIds.length,
-      done,
+      total: sheetIds.length + addedIds.length,
+      done: done + addedIds.length,
       failed: sheetIds.length - done,
     };
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
   buildWhere,
+  readFilters,
   readSheetIds,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
     Math.max(1, Number(searchParams.get("pageSize")) || DEFAULT_PAGE_SIZE),
   );
 
-  const where = buildWhere(q, sheetIds);
+  const where = buildWhere(q, sheetIds, readFilters(searchParams));
 
   const [total, rows] = await Promise.all([
     prisma.row.count({ where }),
@@ -30,12 +31,17 @@ export async function GET(request: Request) {
       orderBy: [{ sheetId: "asc" }, { rowIndex: "asc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
-      include: { sheet: { select: { name: true } } },
+      include: { sheet: { select: { name: true, url: true } } },
     }),
   ]);
 
   return NextResponse.json({
-    rows: rows.map(({ sheet, ...row }) => ({ ...row, sheetName: sheet.name })),
+    // The url is for the table's link to the source tab. Exports leave it out.
+    rows: rows.map(({ sheet, ...row }) => ({
+      ...row,
+      sheetName: sheet.name,
+      sheetUrl: sheet.url,
+    })),
     total,
     page,
     pageSize,

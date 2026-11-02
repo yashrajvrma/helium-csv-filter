@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { COLUMNS } from "@/lib/columns";
-import { buildWhere, readSheetIds } from "@/lib/search";
+import { buildWhere, readFilters, readSheetIds } from "@/lib/search";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const q = (searchParams.get("q") ?? "").trim();
   const sheetIds = readSheetIds(searchParams);
-  const where = buildWhere(q, sheetIds);
+  const where = buildWhere(q, sheetIds, readFilters(searchParams));
 
   const encoder = new TextEncoder();
   // Same columns as the results table, Sheet last, as on screen.
