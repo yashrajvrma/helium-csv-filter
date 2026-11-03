@@ -42,6 +42,7 @@ export interface ParsedRow {
   batch: string | null;
   source: string | null;
   status: string | null;
+  callAssignDate: Date | null;
   installDate: Date | null;
   technicianName: string | null;
   servicePartner: string | null;
@@ -249,6 +250,7 @@ export function parseInstallationCsv(
       batch: values.batch,
       source: values.source,
       status: values.status,
+      callAssignDate: parseSheetDate(values.callAssignDate),
       installDate: parseSheetDate(values.installDate),
       technicianName: values.technicianName,
       servicePartner: values.servicePartner,
