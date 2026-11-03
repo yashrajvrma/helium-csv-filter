@@ -19,6 +19,7 @@ const example = [
   "Batch-2-May",
   "D2C",
   "Installation Done",
+  "16-05-2026",
   "20-05-2026",
   "Karimullah",
   "Anup Ji",

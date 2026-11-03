@@ -55,7 +55,11 @@ interface RowsResponse {
 
 const PAGE_SIZE = 25;
 
-const DATE_FIELDS = new Set<FieldKey>(["deliveryDate", "installDate"]);
+const DATE_FIELDS = new Set<FieldKey>([
+  "deliveryDate",
+  "callAssignDate",
+  "installDate",
+]);
 
 /** Columns with long free text, truncated with the full value on hover. */
 const WIDE_FIELDS = new Set<FieldKey>(["address", "remarks", "email"]);

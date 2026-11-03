@@ -70,6 +70,7 @@ function toRowCreate(
     batch: row.batch,
     source: row.source,
     status: row.status,
+    callAssignDate: row.callAssignDate,
     installDate: row.installDate,
     technicianName: row.technicianName,
     servicePartner: row.servicePartner,

@@ -84,6 +84,7 @@ model Row {
 
   // Installation
   status          String?
+  callAssignDate  DateTime? @map("call_assign_date") @db.Date
   installDate     DateTime? @map("install_date") @db.Date
   technicianName  String?   @map("technician_name")
   servicePartner  String?   @map("service_partner")
