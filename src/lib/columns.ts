@@ -60,7 +60,7 @@ export const COLUMNS: ColumnDef[] = [
   { key: "batch", label: "Batch", type: "string", aliases: [] },
   { key: "source", label: "Source", type: "string", aliases: ["Channel"] },
   { key: "status", label: "Status", type: "string", aliases: ["Installation Status"] },
-  { key: "callAssignDate", label: "Call Assign Date", type: "date", aliases: [] },
+  { key: "callAssignDate", label: "Call Assign Date", type: "date", aliases: ["Call Assigned Date", "Partner Acknowledgement", "Partner Acknowledgment"] },
   { key: "installDate", label: "Installation Date", type: "date", aliases: ["Actual Visit Date", "close date", "Close Date", "Install Date"] },
   { key: "technicianName", label: "Technician Name", type: "string", aliases: ["Technician", "Engineer Name"] },
   { key: "servicePartner", label: "Service Partner", type: "string", aliases: ["Partner"] },
