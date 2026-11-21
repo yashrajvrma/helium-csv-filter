@@ -11,12 +11,57 @@ import {
 } from "@/lib/sync-all";
 
 /**
+ * Sheets synced per Inngest step. Inngest bills per step, so batching cuts the
+ * cost of a run about tenfold. A sheet takes a few seconds, so ten fit well
+ * inside a step's 300 second budget on Vercel.
+ */
+const SYNC_BATCH_SIZE = 10;
+
+/** Attempts per sheet for errors that may be transient, such as a database blip. */
+const SHEET_ATTEMPTS = 3;
+
+/**
+ * No new sheet, and no retry, starts after a batch has run this long. A sheet
+ * normally takes seconds, but a slow Google response can take a minute, and
+ * the step is killed at 300 seconds. Stopping early leaves room for the sheet
+ * already in flight, and the sheets not reached are marked failed, to be
+ * picked up by the next run, instead of the whole batch being cut off.
+ */
+const BATCH_BUDGET_MS = 180_000;
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Sync one sheet, retrying here rather than through Inngest. An Inngest retry
+ * would rerun the whole batch, re-syncing the sheets that already worked.
+ */
+async function syncWithRetry(sheetId: string, deadline: number): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await syncSheet(sheetId);
+      return true;
+    } catch (error) {
+      // A sheet that is not public, has no Kit No. column, or was removed mid
+      // run fails the same way every time, so do not burn retries on it.
+      if (error instanceof SheetFetchError) return false;
+      if (attempt >= SHEET_ATTEMPTS || Date.now() > deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * attempt));
+    }
+  }
+}
+
+/**
  * Syncs every registered sheet, after adding any tabs created in Google since
  * their spreadsheet was added.
  *
- * Each sheet is its own step, and so its own HTTP invocation on Vercel with its
- * own time budget. That is the whole reason this runs on Inngest: 30 plus
- * sheets back to back would blow through a single function's time limit.
+ * Sheets sync in batches, each batch its own step, and so its own HTTP
+ * invocation on Vercel with its own time budget. That is the whole reason this
+ * runs on Inngest: hundreds of sheets back to back would blow through a single
+ * function's time limit.
  *
  * Anything with a side effect lives inside a step.run. Code outside a step
  * re-executes every time Inngest calls back in, so it must stay pure.
@@ -95,34 +140,39 @@ export const syncAllSheets = inngest.createFunction(
       return ids;
     });
 
-    const results = await Promise.all(
-      sheetIds.map((sheetId) =>
-        step
-          .run(`sync-sheet-${sheetId}`, async () => {
-            try {
-              await syncSheet(sheetId);
-              await recordSheetResult(startedAt, true);
-              return { sheetId, ok: true };
-            } catch (error) {
-              // A sheet that is not public, has no Kit No. column, or was
-              // removed mid run will fail the same way on every retry. Record it
-              // and move on rather than burning retries.
-              if (error instanceof SheetFetchError) {
-                await recordSheetResult(startedAt, false);
-                return { sheetId, ok: false };
+    // Inngest bills every step, so sheets sync in batches of SYNC_BATCH_SIZE
+    // per step rather than one step each: 273 sheets is 28 steps, not 273.
+    // The batch list comes from a memoised step, so the step ids stay stable
+    // every time Inngest calls back in.
+    const batches = chunk(sheetIds, SYNC_BATCH_SIZE);
+
+    const results = (
+      await Promise.all(
+        batches.map((batch, i) =>
+          step
+            .run(`sync-sheets-${i + 1}-of-${batches.length}`, async () => {
+              const out: { sheetId: string; ok: boolean }[] = [];
+              const deadline = Date.now() + BATCH_BUDGET_MS;
+              // One after another inside the batch. With three batches running
+              // at once, that keeps the same three sheets at a time as before.
+              for (const sheetId of batch) {
+                const ok =
+                  Date.now() <= deadline && (await syncWithRetry(sheetId, deadline));
+                // Per sheet, so the button still counts "12 of 273" one by one.
+                await recordSheetResult(startedAt, ok);
+                out.push({ sheetId, ok });
               }
-              // Anything else may be transient, so let Inngest retry it.
-              throw error;
-            }
-          })
-          // Retries exhausted. Count it as failed without failing the whole
-          // run, since one bad sheet should not undo the other thirty.
-          .catch(() => ({ sheetId, ok: false })),
-      ),
-    );
+              return out;
+            })
+            // The step itself broke, for example it ran out of time. Count its
+            // sheets as failed rather than failing the whole run.
+            .catch(() => batch.map((sheetId) => ({ sheetId, ok: false }))),
+        ),
+      )
+    ).flat();
 
     // Recount from the results rather than trusting the running counters. A
-    // step retried after its increment landed would otherwise count twice.
+    // step retried after its increments landed would otherwise count twice.
     const done = results.filter((r) => r.ok).length;
     const counts = {
       total: sheetIds.length + addedIds.length,

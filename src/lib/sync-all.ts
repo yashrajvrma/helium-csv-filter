@@ -10,8 +10,12 @@ import { prisma } from "@/lib/prisma";
 
 const ROW_ID = "global";
 
-/** Time after a run ends, success or failure, before another may start. */
-export const COOLDOWN_MS = 60_000;
+/**
+ * Time after a run ends, success or failure, before another may start. Every
+ * run costs Inngest executions, so this keeps the free tier from running out.
+ * A single sheet's Refresh does not go through Inngest and has no cooldown.
+ */
+export const COOLDOWN_MS = 10 * 60_000;
 
 /**
  * A run still marked pending after this long is treated as dead, so a crashed

@@ -37,7 +37,7 @@ export function SyncAllButton({ disabled }: Props) {
     mutationFn: async (): Promise<SyncAllState> => {
       const res = await fetch("/api/sync-all", { method: "POST" });
       const json = await res.json();
-      // 409 while running, 429 inside the one minute cooldown. The server
+      // 409 while running, 429 inside the ten minute cooldown. The server
       // wrote the message, so show it as is.
       if (!res.ok) throw new Error(json.error ?? "Could not start the sync.");
       return json;

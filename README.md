@@ -143,8 +143,13 @@ step, and so its own request with its own time budget.
 - **One run at a time, for everyone.** State lives in a single `sync_state` row.
   Starting a run is one conditional `UPDATE`, so ten simultaneous clicks start
   exactly one run and the other nine are told a sync is already running.
-- **One minute cooldown**, counted from when the last run ended, success or
-  failure. Clicking inside it shows how many seconds are left.
+- **Ten sheets per Inngest step.** Inngest bills every step, so batching keeps a
+  run of 273 sheets to about 28 sync steps instead of 273. A sheet that fails
+  for a transient reason is retried inside its batch, so the other nine are
+  not synced twice.
+- **Ten minute cooldown**, counted from when the last run ended, success or
+  failure. Clicking inside it shows how long is left. It exists to keep
+  Inngest usage inside the free tier; a single sheet's Refresh has none.
 - **A failing sheet does not fail the run.** Sharing problems and missing
   columns are recorded straight away. Anything else is retried twice first. The
   run still ends as a success, with the failure count in the closing toast and a

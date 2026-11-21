@@ -26,9 +26,15 @@ export async function POST() {
       );
     }
     const s = claim.retryInSeconds;
+    // Up to ten minutes, so say "6 minutes" rather than "347 seconds".
+    const m = Math.ceil(s / 60);
+    const wait =
+      s < 60
+        ? `${s} second${s === 1 ? "" : "s"}`
+        : `${m} minute${m === 1 ? "" : "s"}`;
     return NextResponse.json(
       {
-        error: `All sheets were synced a moment ago. Try again in ${s} second${s === 1 ? "" : "s"}.`,
+        error: `All sheets were synced recently. Try again in ${wait}.`,
         retryInSeconds: s,
       },
       { status: 429 },
