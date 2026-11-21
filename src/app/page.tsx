@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleDot,
   MapPin,
+  Store,
   X,
 } from "lucide-react";
 
@@ -31,6 +32,7 @@ import { ValueFilter } from "@/components/value-filter";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { ExportDialog } from "@/components/export-dialog";
 import { LABELS, TABLE_COLUMNS, type FieldKey } from "@/lib/columns";
+import { SOURCES, sourceOfSheet, type Source } from "@/lib/source";
 import type { Filters } from "@/lib/search";
 import type {
   FilterOption,
@@ -134,6 +136,9 @@ export default function Home() {
   /** The city, status and date pickers. null means every value. */
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
 
+  /** D2C, Amazon... read from each sheet's tab name. null means every sheet. */
+  const [source, setSource] = useState<Source | null>(null);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(query.trim());
@@ -145,6 +150,28 @@ export default function Home() {
   /** Changing which sheets are in scope invalidates the current page number. */
   function selectSheets(ids: string[]) {
     setSelectedState(ids);
+    // Ticking a sheet from another channel means the selection is no longer
+    // one source, so the dropdown stops claiming it is. Unticking some of the
+    // source's own sheets keeps it.
+    if (source && ids.some((id) => sourceById.get(id) !== source)) {
+      setSource(null);
+    }
+    setPage(1);
+  }
+
+  /**
+   * A source is a shortcut for the sheet picker: it ticks exactly that
+   * channel's sheets, so the picker always shows what is being searched.
+   * Clearing it goes back to every sheet.
+   */
+  function selectSource(next: string | null) {
+    const picked = next as Source | null;
+    setSource(picked);
+    setSelectedState(
+      picked
+        ? sheets.filter((s) => sourceById.get(s.id) === picked).map((s) => s.id)
+        : null,
+    );
     setPage(1);
   }
 
@@ -168,6 +195,17 @@ export default function Home() {
   // picked up automatically while the picker was never touched.
   const selected = selectedState ?? sheets.map((s) => s.id);
   const nothingSelected = sheets.length > 0 && selected.length === 0;
+
+  const sourceById = new Map(sheets.map((s) => [s.id, sourceOfSheet(s.name)]));
+
+  // Row counts per source across every sheet, not just the ticked ones, so
+  // switching from one source to another always shows the real numbers.
+  const sourceOptions = SOURCES.map((name) => ({
+    name,
+    count: sheets
+      .filter((s) => sourceById.get(s.id) === name)
+      .reduce((sum, s) => sum + s.rowCount, 0),
+  }));
 
   const optionsQuery = useQuery({
     queryKey: ["filter-options", selected],
@@ -247,7 +285,8 @@ export default function Home() {
     .sort()[0] ?? null;
 
   const filtering = Boolean(
-    filters.city ||
+    source ||
+      filters.city ||
       filters.status ||
       filters.delivery.from ||
       filters.install.from,
@@ -313,6 +352,18 @@ export default function Home() {
 
           <div className="flex flex-wrap items-center gap-2">
             <ValueFilter
+              options={sourceOptions}
+              value={source}
+              onChange={selectSource}
+              noun={{ one: "source", many: "sources" }}
+              icon={Store}
+              // Until the sheet list arrives there is nothing to tick, and a
+              // pick made then would select no sheets at all.
+              loading={sheetsQuery.isPending}
+              disabled={noSheets}
+            />
+
+            <ValueFilter
               options={cities}
               value={filters.city}
               onChange={(value) => selectFilter("city", value)}
@@ -352,6 +403,7 @@ export default function Home() {
                 size="sm"
                 onClick={() => {
                   setFilters(NO_FILTERS);
+                  if (source) selectSource(null);
                   setPage(1);
                 }}
               >
