@@ -46,9 +46,9 @@ export interface ColumnDef {
 
 export const COLUMNS: ColumnDef[] = [
   { key: "kitNo", label: "Kit No.", type: "string", aliases: ["KIT", "Kit ID", "kit id", "Kit Number", "Kit"] },
-  { key: "orderNo", label: "Order No.", type: "string", aliases: ["order no.", "Reference No.", "Ref No", "Order ID", "Order / Reference No."] },
-  { key: "customerName", label: "Customer Name", type: "string", aliases: ["Consignee Name", "Customer", "Name"] },
-  { key: "mobile", label: "Mobile", type: "string", aliases: ["Mobile No", "Mobile Number", "Phone", "Phone No", "Contact", "Contact No"] },
+  { key: "orderNo", label: "Order No.", type: "string", aliases: ["order no.", "Reference No.", "Ref No", "Order ID", "Order / Reference No.", "CaseID"] },
+  { key: "customerName", label: "Customer Name", type: "string", aliases: ["Consignee Name", "Customer", "Name", "FirstName"] },
+  { key: "mobile", label: "Mobile", type: "string", aliases: ["Mobile No", "Mobile Number", "Phone", "Phone No", "Contact", "Contact No", "MobilePhone"] },
   { key: "email", label: "Email", type: "string", aliases: ["Email Id", "Email ID", "Mail", "Email Address"] },
   { key: "address", label: "Address", type: "string", aliases: ["Delivery Address", "Customer Address"] },
   { key: "city", label: "City", type: "string", aliases: ["Destination City"] },
@@ -60,8 +60,8 @@ export const COLUMNS: ColumnDef[] = [
   { key: "batch", label: "Batch", type: "string", aliases: [] },
   { key: "source", label: "Source", type: "string", aliases: ["Channel"] },
   { key: "status", label: "Status", type: "string", aliases: ["Installation Status"] },
-  { key: "callAssignDate", label: "Call Assign Date", type: "date", aliases: ["Call Assigned Date", "Partner Acknowledgement", "Partner Acknowledgment"] },
-  { key: "installDate", label: "Installation Date", type: "date", aliases: ["Actual Visit Date", "close date", "Close Date", "Install Date"] },
+  { key: "callAssignDate", label: "Call Assign Date", type: "date", aliases: ["Call Assigned Date", "Partner Acknowledgement", "Partner Acknowledgment", "Partner Acknowledged On"] },
+  { key: "installDate", label: "Installation Date", type: "date", aliases: ["Actual Visit Date", "close date", "Close Date", "Closed Date", "Install Date"] },
   { key: "technicianName", label: "Technician Name", type: "string", aliases: ["Technician", "Engineer Name"] },
   { key: "servicePartner", label: "Service Partner", type: "string", aliases: ["Partner"] },
   { key: "indoorSerialNo", label: "Indoor Unit Serial No.", type: "string", aliases: ["Indoor Unit Serial Number", "IDU Serial Number", "IDU Serial No"] },
