@@ -2,13 +2,13 @@ import { SEARCHABLE_FIELDS } from "@/lib/columns";
 import { mobileDigits } from "@/lib/csv";
 import type { Prisma } from "@/generated/prisma/client";
 
-export const DEFAULT_PAGE_SIZE = 25;
+export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
 
-/**
+/** 
  * One case insensitive "contains" clause per searchable built-in column, plus
  * one over the values of every added column.
- *
+ *ß
  * Mobiles are stored as bare digits, so a number typed with its formatting
  * ("+91 98765 43210", "098765 43210") would never match on the raw text. When
  * the term reduces to a run of digits, that reduced form gets its own clause.

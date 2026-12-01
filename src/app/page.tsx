@@ -66,7 +66,7 @@ interface RowsResponse {
   pageCount: number;
 }
 
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 50;
 
 /** Columns with long free text, truncated with the full value on hover. */
 const WIDE_FIELDS = new Set<string>(["address", "remarks", "email"]);
