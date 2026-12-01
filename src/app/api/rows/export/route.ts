@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { COLUMNS } from "@/lib/columns";
+import { cellValue } from "@/lib/columns";
+import { loadColumns } from "@/lib/column-schema";
 import { buildWhere, readFilters, readSheetIds } from "@/lib/search";
 
 export const runtime = "nodejs";
@@ -33,9 +34,11 @@ export async function GET(request: Request) {
   const where = buildWhere(q, sheetIds, readFilters(searchParams));
 
   const encoder = new TextEncoder();
-  // Same columns as the results table, Sheet last, as on screen.
+  // Same columns as the results table, added ones after the built-ins, Sheet
+  // last, as on screen.
+  const columns = await loadColumns();
   const header =
-    [...COLUMNS.map((c) => c.label), "Sheet"].map(csvCell).join(",") + "\r\n";
+    [...columns.map((c) => c.label), "Sheet"].map(csvCell).join(",") + "\r\n";
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -56,9 +59,7 @@ export async function GET(request: Request) {
           const chunk = batch
             .map((row) =>
               [
-                ...COLUMNS.map((c) =>
-                  csvCell((row as Record<string, unknown>)[c.key]),
-                ),
+                ...columns.map((c) => csvCell(cellValue(row, c))),
                 csvCell(row.sheet.name),
               ].join(","),
             )

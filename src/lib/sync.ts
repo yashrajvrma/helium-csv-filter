@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { parseInstallationCsv, type ParsedRow } from "@/lib/csv";
 import { fetchSheetCsv, SheetFetchError, TabSkipError } from "@/lib/sheets";
-import { COLUMNS, type FieldKey } from "@/lib/columns";
+import { loadColumnSchema } from "@/lib/column-schema";
+import type { ColumnInfo } from "@/lib/columns";
 import type { Prisma } from "@/generated/prisma/client";
 
 /**
@@ -79,6 +80,8 @@ function toRowCreate(
     photosUrl: row.photosUrl,
     remarks: row.remarks,
     billingStatus: row.billingStatus,
+    extra: row.extra,
+    extraSearch: row.extraSearch,
   };
 }
 
@@ -92,11 +95,14 @@ async function doSync(sheetId: string): Promise<SyncResult> {
   });
 
   try {
+    // Read on every sync, so a mapping saved in the Columns drawer applies
+    // from the next Refresh or Sync all, with no deploy.
+    const schema = await loadColumnSchema();
     const { csv, title } = await fetchSheetCsv({
       fileId: sheet.fileId,
       gid: sheet.gid,
     });
-    const parsed = parseInstallationCsv(csv, sheet.name);
+    const parsed = parseInstallationCsv(csv, sheet.name, schema);
 
     if (!parsed.matchedHeaders.includes("kitNo")) {
       throw new TabSkipError('No "Kit No." column found in that tab.');
@@ -133,13 +139,14 @@ async function doSync(sheetId: string): Promise<SyncResult> {
             rowCount: data.length,
             skippedNoKit: parsed.skippedNoKit,
             duplicates: parsed.duplicateInFile,
+            headers: parsed.headers,
           },
         });
       },
       { timeout: TX_TIMEOUT_MS, maxWait: TX_MAX_WAIT_MS },
     );
 
-    const missingHeaders = missingLabels(parsed.matchedHeaders);
+    const missingHeaders = missingLabels(schema.columns, parsed.matchedHeaders);
 
     return {
       sheetId,
@@ -162,7 +169,7 @@ async function doSync(sheetId: string): Promise<SyncResult> {
   }
 }
 
-/** Canonical columns this tab did not carry, shown in the sync summary. */
-function missingLabels(matched: FieldKey[]): string[] {
-  return COLUMNS.filter((c) => !matched.includes(c.key)).map((c) => c.label);
+/** Columns this tab did not carry, shown in the sync summary. */
+function missingLabels(columns: ColumnInfo[], matched: string[]): string[] {
+  return columns.filter((c) => !matched.includes(c.key)).map((c) => c.label);
 }

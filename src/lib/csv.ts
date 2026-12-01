@@ -1,11 +1,18 @@
 import Papa from "papaparse";
 import {
-  COLUMN_BY_KEY,
-  COLUMNS,
+  BUILT_IN_COLUMNS,
+  type ColumnInfo,
   type FieldKey,
   normalizeHeader,
-  resolveHeader,
 } from "./columns";
+
+/**
+ * What the parser needs to know about columns: which header fills which
+ * column. Loaded from the database by loadColumnSchema in column-schema.ts.
+ */
+export interface HeaderSchema {
+  lookup: Map<string, ColumnInfo>;
+}
 
 /** Canonical date format for every date column in the sheet. */
 export const DATE_FORMAT = "DD-MM-YYYY";
@@ -51,13 +58,19 @@ export interface ParsedRow {
   photosUrl: string | null;
   remarks: string | null;
   billingStatus: string | null;
+  /** Values of columns added from the Columns page, keyed by column key. */
+  extra: Record<string, string | number>;
+  /** The text and number values in `extra`, joined, for search. */
+  extraSearch: string | null;
   sourceSheet: string | null;
 }
 
 export interface ParseResult {
   rows: ParsedRow[];
-  /** Headers we recognised, as canonical field keys. */
-  matchedHeaders: FieldKey[];
+  /** Columns this tab fills, as column keys. */
+  matchedHeaders: string[];
+  /** Every non-blank header in the tab, normalized. */
+  headers: string[];
   /** Headers in the file we did not recognise, ignored on import. */
   unknownHeaders: string[];
   /** Rows skipped because they had no kit number. */
@@ -123,6 +136,21 @@ function parseInt10(value: unknown): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+/** A number cell of an added column. Commas dropped, decimals kept. */
+function parseNumber(value: unknown): number | null {
+  const text = clean(value);
+  if (!text) return null;
+  const match = /-?\d+(\.\d+)?/.exec(text.replace(/,/g, ""));
+  if (!match) return null;
+  const n = Number(match[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** A date as the YYYY-MM-DD string Row.extra stores. */
+function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
 /**
  * Digits only, with an Indian country code or leading zero stripped, so
  * "+91 98765 43210", "098765 43210" and "9876543210" all reduce to the same
@@ -147,30 +175,34 @@ function looksLikeMobile(value: string): boolean {
 }
 
 /**
- * Map each column index to a field. Headers are matched by name; a column with
- * a blank header whose values look like phone numbers is treated as Mobile,
- * which is how the Mumbai sheet stores it.
+ * Map each column index to a column. Headers are matched by name through the
+ * schema; a column with a blank header whose values look like phone numbers is
+ * treated as Mobile, which is how the Mumbai sheet stores it. When two headers
+ * map to the same column, the first one wins.
  */
 function buildHeaderMap(
   headers: string[],
   sampleRows: string[][],
-): { map: Map<number, FieldKey>; unknown: string[] } {
-  const map = new Map<number, FieldKey>();
+  schema: HeaderSchema,
+): { map: Map<number, ColumnInfo>; unknown: string[] } {
+  const map = new Map<number, ColumnInfo>();
   const unknown: string[] = [];
-  const taken = new Set<FieldKey>();
+  const taken = new Set<string>();
 
   headers.forEach((header, index) => {
-    const key = resolveHeader(header);
-    if (key && !taken.has(key)) {
-      map.set(index, key);
-      taken.add(key);
-    } else if (normalizeHeader(header) !== "") {
+    const normalized = normalizeHeader(header);
+    const column = normalized ? schema.lookup.get(normalized) : undefined;
+    if (column && !taken.has(column.key)) {
+      map.set(index, column);
+      taken.add(column.key);
+    } else if (normalized !== "") {
       unknown.push(header.trim());
     }
   });
 
   if (!taken.has("mobile")) {
-    for (let index = 0; index < headers.length; index++) {
+    const mobile = [...schema.lookup.values()].find((c) => c.key === "mobile");
+    for (let index = 0; mobile && index < headers.length; index++) {
       if (map.has(index) || normalizeHeader(headers[index]) !== "") continue;
       const samples = sampleRows
         .map((row) => (row[index] ?? "").trim())
@@ -179,7 +211,7 @@ function buildHeaderMap(
         samples.length > 0 &&
         samples.every(looksLikeMobile)
       ) {
-        map.set(index, "mobile");
+        map.set(index, mobile);
         taken.add("mobile");
         break;
       }
@@ -192,6 +224,7 @@ function buildHeaderMap(
 export function parseInstallationCsv(
   text: string,
   sourceSheet: string | null,
+  schema: HeaderSchema,
 ): ParseResult {
   const parsed = Papa.parse<string[]>(text, {
     skipEmptyLines: "greedy",
@@ -202,6 +235,7 @@ export function parseInstallationCsv(
     return {
       rows: [],
       matchedHeaders: [],
+      headers: [],
       unknownHeaders: [],
       skippedNoKit: 0,
       duplicateInFile: 0,
@@ -211,7 +245,15 @@ export function parseInstallationCsv(
 
   const headers = table[0].map((h) => String(h ?? ""));
   const dataRows = table.slice(1);
-  const { map, unknown } = buildHeaderMap(headers, dataRows.slice(0, 25));
+  const { map, unknown } = buildHeaderMap(headers, dataRows.slice(0, 25), schema);
+
+  // Built-in columns fill typed fields, added ones fill `extra`.
+  const builtIn: [number, FieldKey][] = [];
+  const added: [number, ColumnInfo][] = [];
+  for (const [index, column] of map) {
+    if (column.builtIn) builtIn.push([index, column.key as FieldKey]);
+    else added.push([index, column]);
+  }
 
   const rows: ParsedRow[] = [];
   const seen = new Set<string>();
@@ -220,8 +262,8 @@ export function parseInstallationCsv(
 
   for (const raw of dataRows) {
     const values = {} as Record<FieldKey, string | null>;
-    for (const col of COLUMNS) values[col.key] = null;
-    for (const [index, key] of map) values[key] = clean(raw[index]);
+    for (const col of BUILT_IN_COLUMNS) values[col.key] = null;
+    for (const [index, key] of builtIn) values[key] = clean(raw[index]);
 
     const kitNo = values.kitNo;
     if (!kitNo) {
@@ -233,6 +275,27 @@ export function parseInstallationCsv(
       continue;
     }
     seen.add(kitNo);
+
+    const extra: Record<string, string | number> = {};
+    const searchable: string[] = [];
+    for (const [index, column] of added) {
+      if (column.type === "DATE") {
+        const date = parseSheetDate(raw[index]);
+        if (date) extra[column.key] = isoDay(date);
+      } else if (column.type === "NUMBER") {
+        const n = parseNumber(raw[index]);
+        if (n !== null) {
+          extra[column.key] = n;
+          searchable.push(String(n));
+        }
+      } else {
+        const text = clean(raw[index]);
+        if (text) {
+          extra[column.key] = text;
+          searchable.push(text);
+        }
+      }
+    }
 
     rows.push({
       kitNo,
@@ -259,18 +322,19 @@ export function parseInstallationCsv(
       photosUrl: values.photosUrl,
       remarks: values.remarks,
       billingStatus: values.billingStatus,
+      extra,
+      extraSearch: searchable.length > 0 ? searchable.join(" | ") : null,
       sourceSheet,
     });
   }
 
   return {
     rows,
-    matchedHeaders: [...new Set(map.values())],
-    unknownHeaders: unknown,
+    matchedHeaders: [...new Set([...map.values()].map((c) => c.key))],
+    headers: [...new Set(headers.map(normalizeHeader).filter(Boolean))],
+    unknownHeaders: [...new Set(unknown)],
     skippedNoKit,
     duplicateInFile,
     totalDataRows: dataRows.length,
   };
 }
-
-export { COLUMN_BY_KEY };

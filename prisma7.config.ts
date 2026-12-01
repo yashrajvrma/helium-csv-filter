@@ -7,6 +7,9 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
+    // Built-in columns and their header spellings. Not run by migrations in
+    // Prisma 7: run `npm run db:seed` after `prisma migrate deploy`.
+    seed: "tsx prisma/seed.ts",
   },
   datasource: {
     url: process.env["DATABASE_URL"],

@@ -11,6 +11,7 @@ Prisma + PostgreSQL (Neon).
 ```bash
 npm install
 npm run db:migrate
+npm run db:seed
 npm run dev
 ```
 
@@ -31,7 +32,9 @@ In production, install the Inngest integration on the Vercel project. It sets
 
 | Command | What it does |
 | --- | --- |
-| `npm run db:migrate` | Applies the schema. |
+| `npm run db:migrate` | Applies the schema in development (`prisma migrate dev`). |
+| `npm run db:deploy` | Applies pending migrations without prompting (`prisma migrate deploy`). Use this for production. |
+| `npm run db:seed` | Seeds the 24 built-in columns and their header spellings. Safe to rerun: existing columns are never touched. |
 | `npm run sheet:template` | Regenerates the template CSV after a column change. |
 | `npm run sheet:check -- "sheet.csv"` | Dry-runs a local CSV, reports what would map, writes nothing. |
 | `npm run sync:test -- "sheet.csv"` | Loads a local CSV through the real sync write path, for throughput checks. |
@@ -182,7 +185,7 @@ roughly 12 seconds for a 10k row sheet, dominated by network latency.
 
 ## The sheet format
 
-The importer reads **23 columns**. Only **Kit No.** is required. Every other
+The importer reads the **24 built-in columns** below, plus any column added from the Columns drawer. Only **Kit No.** is required. Every other
 column can be missing from the file or blank in a row. Column order does not
 matter, headers are matched by name.
 
@@ -226,8 +229,8 @@ than failing the row.
 ### Header names
 
 Matching ignores case, spaces and punctuation, so `Kit No.`, `kit no` and
-`KIT_NO` all work. The older header spellings from the master, Jaipur and Mumbai
-sheets are kept as aliases in [src/lib/columns.ts](src/lib/columns.ts).
+`KIT_NO` all work. Which header fills which column is data, not code: see
+[Columns and equivalent headers](#columns-and-equivalent-headers).
 
 ### Rows that are skipped
 
@@ -290,7 +293,10 @@ names are cut and those characters replaced.
 
 | Path | What it does |
 | --- | --- |
-| [src/lib/columns.ts](src/lib/columns.ts) | Column names, aliases and types. The one place to edit when the sheet changes. |
+| [src/lib/columns.ts](src/lib/columns.ts) | The 24 built-in columns, their types and the searchable ones. No header spellings: those live in the database. |
+| [src/lib/column-schema.ts](src/lib/column-schema.ts) | Loads the column list and header mapping, once per sync. |
+| [src/lib/column-admin.ts](src/lib/column-admin.ts) | Adding and renaming columns, and adding, editing, moving and deleting headers. |
+| [src/components/columns-drawer.tsx](src/components/columns-drawer.tsx) | The Columns drawer. |
 | [src/lib/csv.ts](src/lib/csv.ts) | CSV parsing, header matching, date and mobile cleanup. |
 | [src/lib/sheets.ts](src/lib/sheets.ts) | Google Sheets URL parsing, tab listing and CSV fetching. |
 | [src/lib/sync.ts](src/lib/sync.ts) | The refresh: fetch, parse, replace, bookkeeping. |
@@ -325,10 +331,49 @@ headings (woff2 files in [public/fonts/](public/fonts/)), on the Helium teal
 
 Light only on purpose. There is no dark block in the CSS.
 
-## Adding a column later
+## Columns and equivalent headers
 
-1. Add it to `COLUMNS` in `src/lib/columns.ts`.
-2. Add the field to `model Row` in `prisma/schema.prisma`.
+The **Columns** button beside Sync all opens a drawer with one card per
+column. Opening a card lists its equivalent headers. From there, with no
+deploy:
+
+- **Add a column**: a name, a type (Text, Number or Date) and optional
+  equivalent headers. Its values are stored in `rows.extra` (JSONB), shown in
+  the table after the built-ins, exported, and searched through
+  `rows.extra_search`.
+- **Search** filters the cards by column name.
+- **Add, edit or delete equivalent headers**: "Add equivalent" on the card,
+  Edit and Delete on each header, each behind a confirm dialog. A header maps
+  to one column only. Typing one that belongs elsewhere offers to move it.
+
+Columns are never deleted, so nothing cascades into rows.
+
+**When a change shows in the table.** A change only saves the mapping, in the
+`columns` and `column_headers` tables. Stored rows are what each sheet held at
+its last sync, and a header that mapped to nothing was never stored, so a
+change appears once a sheet is next synced: press **Refresh** on it, or **Sync
+all**. Every sync reads the current mapping, so nothing needs a deploy, and
+nothing is re-synced automatically.
+
+Each sync records the sheet's headers in `sheets.headers`, which the drawer
+uses to say how many sheets a header is found in before you delete it.
+
+| Change | Route |
+| --- | --- |
+| Add a column | `POST /api/columns` |
+| Rename a column, or change an added column's type | `PATCH /api/columns/:id` |
+| Add an equivalent header | `POST /api/columns/:id/headers` |
+| Edit or move an equivalent header | `PATCH /api/headers/:id` |
+| Delete an equivalent header | `DELETE /api/headers/:id` |
+
+## Adding a built-in column
+
+Only needed for a column that must be a typed field with its own filter. For
+anything else, add it from the Columns drawer.
+
+1. Add it to `BUILT_IN_COLUMNS` and `FieldKey` in `src/lib/columns.ts`.
+2. Add the field to `model Row` in `prisma/schema.prisma`, and write a
+   migration that also inserts its `columns` and `column_headers` rows.
 3. Map it in `parseInstallationCsv` in `src/lib/csv.ts` and in `toRowCreate` in
    `src/lib/sync.ts`.
 4. `npm run db:migrate`

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildWhere, readFilters, readSheetIds } from "@/lib/search";
 import { planFiles, writeWorkbook } from "@/lib/export-xlsx";
+import { loadColumns } from "@/lib/column-schema";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Nothing to export." }, { status: 404 });
   }
 
-  const files = await planFiles(sheetIds);
+  const [files, columns] = await Promise.all([planFiles(sheetIds), loadColumns()]);
   const stamp = new Date().toISOString().slice(0, 10);
   const single = files.length === 1;
 
@@ -55,7 +56,7 @@ export async function GET(request: Request) {
 
   void (async () => {
     if (single) {
-      await writeWorkbook(out, files[0], where, request.signal);
+      await writeWorkbook(out, files[0], where, request.signal, columns);
       return;
     }
 
@@ -67,7 +68,7 @@ export async function GET(request: Request) {
     for (const file of files) {
       const entry = new PassThrough();
       archive.append(entry, { name: file.fileName });
-      await writeWorkbook(entry, file, where, request.signal);
+      await writeWorkbook(entry, file, where, request.signal, columns);
     }
     await archive.finalize();
   })().catch((error: unknown) => {
