@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { COLUMNS } from "../src/lib/columns";
+import { BUILT_IN_COLUMNS } from "../src/lib/columns";
 
-const header = COLUMNS.map((c) => c.label).join(",");
+// The 24 built-in columns with their default labels. Columns added from the
+// Columns page are client specific, so the template leaves them out.
+const header = BUILT_IN_COLUMNS.map((c) => c.label).join(",");
 const example = [
   "HASI2605000001",
   "HEL/2627/0631678",
@@ -33,4 +35,4 @@ const example = [
 const out = path.join("docs", "installation-sheet-template.csv");
 fs.writeFileSync(out, header + "\n" + example + "\n", "utf8");
 console.log("Wrote " + out);
-console.log(COLUMNS.length + " columns");
+console.log(BUILT_IN_COLUMNS.length + " columns");

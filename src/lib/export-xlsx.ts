@@ -1,7 +1,7 @@
 import type { Writable } from "node:stream";
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
-import { COLUMNS } from "@/lib/columns";
+import { cellValue, type ColumnInfo } from "@/lib/columns";
 import type { Prisma } from "@/generated/prisma/client";
 
 /**
@@ -156,6 +156,7 @@ export async function writeWorkbook(
   file: ExportFile,
   where: Prisma.RowWhereInput,
   signal: AbortSignal,
+  columns: ColumnInfo[],
 ): Promise<void> {
   const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
     stream,
@@ -167,11 +168,11 @@ export async function writeWorkbook(
     const sheet = workbook.addWorksheet(tab.name, {
       views: [{ state: "frozen", ySplit: 1 }],
     });
-    sheet.columns = COLUMNS.map((c) => ({
+    sheet.columns = columns.map((c) => ({
       header: c.label,
       key: c.key,
-      width: c.type === "date" ? 14 : Math.max(12, Math.min(c.label.length + 4, 40)),
-      style: c.type === "date" ? { numFmt: "dd-mm-yyyy" } : {},
+      width: c.type === "DATE" ? 14 : Math.max(12, Math.min(c.label.length + 4, 40)),
+      style: c.type === "DATE" ? { numFmt: "dd-mm-yyyy" } : {},
     }));
     sheet.getRow(1).font = { bold: true };
     sheet.getRow(1).commit();
@@ -190,7 +191,7 @@ export async function writeWorkbook(
       for (const row of batch) {
         sheet
           .addRow(
-            COLUMNS.map((c) => (row as Record<string, unknown>)[c.key] ?? null),
+            columns.map((c) => cellValue(row, c)),
           )
           .commit();
       }

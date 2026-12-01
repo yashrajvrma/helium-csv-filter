@@ -142,10 +142,16 @@ export function SheetManager({ sheets, selected, onSelectedChange }: Props) {
   const filterRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
 
-  /** Opening fresh shows every sheet again, rather than a leftover search. */
+  /**
+   * Opening fresh shows every sheet again, rather than a leftover search, and
+   * reloads the list: a sync run from another tab, or by Sync all, changes
+   * each sheet's status and error, and this tab would otherwise show its
+   * cached copy until something here invalidated it.
+   */
   function openPicker(open: boolean) {
     setPickerOpen(open);
-    if (!open) setFilter("");
+    if (open) void queryClient.invalidateQueries({ queryKey: ["sheets"] });
+    else setFilter("");
   }
 
   function refreshAll() {

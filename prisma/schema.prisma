@@ -43,6 +43,10 @@ model Sheet {
   skippedNoKit Int @default(0) @map("skipped_no_kit")
   duplicates   Int @default(0)
 
+  /// Every header in the tab at the last sync, normalized. The Columns drawer
+  /// uses it to say how many sheets a header is found in.
+  headers String[] @default([])
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -94,6 +98,14 @@ model Row {
   remarks         String?
   billingStatus   String?   @map("billing_status")
 
+  /// Values of columns added from the Columns page, keyed by Column.key:
+  /// { "warrantyExpiry": "2027-03-01", "amcPlan": "Gold" }. Dates are
+  /// YYYY-MM-DD strings, numbers are numbers.
+  extra       Json    @default("{}")
+  /// The text and number values in `extra`, joined, so search stays a plain
+  /// case insensitive contains.
+  extraSearch String? @map("extra_search")
+
   sheet Sheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
 
   // Rows are always read scoped to one sheet, so every index leads with sheetId.
@@ -138,4 +150,57 @@ model SyncState {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("sync_state")
+}
+
+enum ColumnType {
+  TEXT
+  NUMBER
+  DATE
+}
+
+/// Every column the app shows. The 24 built-ins are seeded by their migration
+/// and map onto the typed fields of Row. Columns added from the Columns page
+/// store their values in Row.extra. Columns are never deleted.
+model Column {
+  id    String @id @default(cuid())
+  /// Fixed once created. Built-ins use the Row field name ("kitNo"); added
+  /// columns get a slug of their first label ("warrantyExpiry"), which is also
+  /// their key in Row.extra.
+  key   String @unique
+  /// Shown in the table and used as the export header. Editable.
+  label String
+  /// Editable on added columns only. A built-in's type is its database column.
+  type     ColumnType @default(TEXT)
+  builtIn  Boolean    @default(false) @map("built_in")
+  /// Table and export order. Built-ins are 1 to 24, added columns follow.
+  position Int
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  headers ColumnHeader[]
+
+  @@map("columns")
+}
+
+/// Every sheet header spelling that maps to a column: the column's own label
+/// (primary) plus its equivalents. `normalized` is unique, so one header only
+/// ever maps to one column.
+model ColumnHeader {
+  id         String  @id @default(cuid())
+  columnId   String  @map("column_id")
+  /// As typed: "Partner Acknowledged On".
+  header     String
+  /// normalizeHeader(header): "partneracknowledgedon".
+  normalized String  @unique
+  /// The column's label. Follows renames and cannot be deleted on its own.
+  isPrimary  Boolean @default(false) @map("is_primary")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Restrict: columns are never deleted, so nothing should cascade from one.
+  column Column @relation(fields: [columnId], references: [id], onDelete: Restrict)
+
+  @@index([columnId])
+  @@map("column_headers")
 }

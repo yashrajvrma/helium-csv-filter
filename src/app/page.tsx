@@ -31,7 +31,8 @@ import { SyncAllButton } from "@/components/sync-all-button";
 import { ValueFilter } from "@/components/value-filter";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { ExportDialog } from "@/components/export-dialog";
-import { LABELS, TABLE_COLUMNS, type FieldKey } from "@/lib/columns";
+import { DEFAULT_COLUMNS, type ColumnInfo } from "@/lib/columns";
+import { ColumnsDrawer, columnsQueryOptions } from "@/components/columns-drawer";
 import { SOURCES, sourceOfSheet, type Source } from "@/lib/source";
 import type { Filters } from "@/lib/search";
 import type {
@@ -39,12 +40,22 @@ import type {
   FilterOptions,
 } from "@/app/api/filter-options/route";
 
+type Cell = string | number | null;
+
 interface Row {
   id: number;
   kitNo: string;
   sheetName: string;
   sheetUrl: string;
-  [key: string]: string | number | null;
+  /** Values of columns added from the Columns page, keyed by column key. */
+  extra: Record<string, string | number> | null;
+  [key: string]: unknown;
+}
+
+/** A row's value for one column: a typed field for built-ins, extra otherwise. */
+function cellOf(row: Row, column: ColumnInfo): Cell {
+  const value = column.builtIn ? row[column.key] : row.extra?.[column.key];
+  return (value ?? null) as Cell;
 }
 
 interface RowsResponse {
@@ -57,14 +68,8 @@ interface RowsResponse {
 
 const PAGE_SIZE = 25;
 
-const DATE_FIELDS = new Set<FieldKey>([
-  "deliveryDate",
-  "callAssignDate",
-  "installDate",
-]);
-
 /** Columns with long free text, truncated with the full value on hover. */
-const WIDE_FIELDS = new Set<FieldKey>(["address", "remarks", "email"]);
+const WIDE_FIELDS = new Set<string>(["address", "remarks", "email"]);
 
 /** Vertical rule between columns. The row itself supplies the horizontal one. */
 const CELL_BORDER = "border-r last:border-r-0";
@@ -73,7 +78,7 @@ const CELL_BORDER = "border-r last:border-r-0";
 const STICKY_CELL = "sticky left-0 z-10 border-r bg-card group-hover:bg-muted";
 
 /** Render a stored date as DD-MM-YYYY, the same format the sheet uses. */
-function formatDate(value: string | number | null): string {
+function formatDate(value: Cell): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
@@ -187,9 +192,17 @@ export default function Home() {
       if (!res.ok) throw new Error("Could not load the sheet list.");
       return res.json();
     },
+    // Statuses and errors change from other tabs and from Sync all, so pick
+    // them up on coming back to the tab. The app default is off.
+    refetchOnWindowFocus: true,
   });
 
   const sheets = sheetsQuery.data?.sheets ?? [];
+
+  // Labels and added columns come from the Columns page. The built-ins with
+  // their default labels stand in until the list arrives.
+  const columnsQuery = useQuery(columnsQueryOptions);
+  const columns: ColumnInfo[] = columnsQuery.data?.columns ?? DEFAULT_COLUMNS;
 
   // Derived rather than synced through an effect, so a sheet added later is
   // picked up automatically while the picker was never touched.
@@ -314,7 +327,10 @@ export default function Home() {
             the latest from the sheet.
           </p>
         </div>
-        <SyncAllButton disabled={noSheets} />
+        <div className="flex items-center gap-2">
+          <ColumnsDrawer />
+          <SyncAllButton disabled={noSheets} />
+        </div>
       </header>
 
       <Card className="mb-6">
@@ -438,17 +454,17 @@ export default function Home() {
             <Table className="border-separate border-spacing-0">
               <TableHeader>
                 <TableRow className="bg-muted/60">
-                  {TABLE_COLUMNS.map((key) => (
+                  {columns.map((column) => (
                     <TableHead
-                      key={key}
+                      key={column.key}
                       className={
                         "whitespace-nowrap border-b " +
-                        (key === "kitNo"
+                        (column.key === "kitNo"
                           ? "sticky left-0 z-20 border-r bg-muted"
                           : CELL_BORDER)
                       }
                     >
-                      {LABELS[key]}
+                      {column.label}
                     </TableHead>
                   ))}
                   <TableHead className="whitespace-nowrap border-b">
@@ -460,7 +476,7 @@ export default function Home() {
                 {loading
                   ? Array.from({ length: 8 }).map((_, i) => (
                       <TableRow key={i}>
-                        {[...TABLE_COLUMNS, "sheet"].map((key) => (
+                        {[...columns.map((c) => c.key), "sheet"].map((key) => (
                           <TableCell
                             key={key}
                             className={"border-b " + CELL_BORDER}
@@ -475,7 +491,7 @@ export default function Home() {
                 {!loading && rows.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={TABLE_COLUMNS.length + 1}
+                      colSpan={columns.length + 1}
                       className="h-32 text-center text-muted-foreground"
                     >
                       {nothingSelected
@@ -490,8 +506,9 @@ export default function Home() {
                 {!loading
                   ? rows.map((row) => (
                       <TableRow key={row.id} className="group">
-                        {TABLE_COLUMNS.map((key) => {
-                          const value = row[key];
+                        {columns.map((column) => {
+                          const key = column.key;
+                          const value = cellOf(row, column);
                           const base = "border-b " + CELL_BORDER + " ";
 
                           if (key === "kitNo") {
@@ -505,7 +522,7 @@ export default function Home() {
                             );
                           }
 
-                          if (DATE_FIELDS.has(key)) {
+                          if (column.type === "DATE") {
                             return (
                               <TableCell
                                 key={key}
@@ -516,7 +533,7 @@ export default function Home() {
                             );
                           }
 
-                          if (key === "status") {
+                          if (column.builtIn && key === "status") {
                             return (
                               <TableCell key={key} className={base}>
                                 {value ? (
@@ -528,7 +545,7 @@ export default function Home() {
                             );
                           }
 
-                          if (key === "photosUrl") {
+                          if (column.builtIn && key === "photosUrl") {
                             return (
                               <TableCell key={key} className={base}>
                                 {value ? (
@@ -545,7 +562,12 @@ export default function Home() {
                             );
                           }
 
-                          if (WIDE_FIELDS.has(key)) {
+                          // Added text columns can hold anything, so they
+                          // truncate like the long built-in ones.
+                          if (
+                            WIDE_FIELDS.has(key) ||
+                            (!column.builtIn && column.type === "TEXT")
+                          ) {
                             return (
                               <TableCell
                                 key={key}

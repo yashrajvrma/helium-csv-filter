@@ -13,6 +13,7 @@ import path from "node:path";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { parseInstallationCsv } from "../src/lib/csv";
+import { loadColumnSchema } from "../src/lib/column-schema";
 
 const CHUNK_SIZE = Number(process.env.CHUNK_SIZE) || 1000;
 
@@ -33,8 +34,9 @@ async function main() {
     create: { name, url: "local://" + name, fileId, gid: "0" },
   });
 
+  const schema = await loadColumnSchema(prisma);
   const parseStart = Date.now();
-  const parsed = parseInstallationCsv(fs.readFileSync(file, "utf8"), name);
+  const parsed = parseInstallationCsv(fs.readFileSync(file, "utf8"), name, schema);
   console.log(
     `parsed ${parsed.rows.length.toLocaleString()} rows in ${Date.now() - parseStart} ms ` +
       `(skipped ${parsed.skippedNoKit.toLocaleString()} without a kit, ${parsed.duplicateInFile} repeats)`,

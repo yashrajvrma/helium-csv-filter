@@ -6,7 +6,8 @@ export const DEFAULT_PAGE_SIZE = 25;
 export const MAX_PAGE_SIZE = 100;
 
 /**
- * One case insensitive "contains" clause per searchable column.
+ * One case insensitive "contains" clause per searchable built-in column, plus
+ * one over the values of every added column.
  *
  * Mobiles are stored as bare digits, so a number typed with its formatting
  * ("+91 98765 43210", "098765 43210") would never match on the raw text. When
@@ -16,6 +17,9 @@ export function buildSearchOr(q: string): Prisma.RowWhereInput[] {
   const clauses = SEARCHABLE_FIELDS.map((field) => ({
     [field]: { contains: q, mode: "insensitive" },
   })) as Prisma.RowWhereInput[];
+
+  // Columns added from the Columns page, all in one joined text field.
+  clauses.push({ extraSearch: { contains: q, mode: "insensitive" } });
 
   const digits = mobileDigits(q);
   if (digits.length >= 6 && digits !== q) {

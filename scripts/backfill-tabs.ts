@@ -22,6 +22,7 @@ import { prisma } from "../src/lib/prisma";
 import { addTabs, planTabs, type TabPlan } from "../src/lib/add-tabs";
 import { fetchSheetCsv, SheetFetchError } from "../src/lib/sheets";
 import { parseInstallationCsv } from "../src/lib/csv";
+import { loadColumnSchema } from "../src/lib/column-schema";
 
 const apply = process.argv.includes("--apply");
 
@@ -37,7 +38,7 @@ function databaseHost(): string {
 async function preview(fileId: string, gid: string): Promise<string> {
   try {
     const { csv } = await fetchSheetCsv({ fileId, gid });
-    const parsed = parseInstallationCsv(csv, null);
+    const parsed = parseInstallationCsv(csv, null, await loadColumnSchema());
     if (!parsed.matchedHeaders.includes("kitNo")) return "skip, no Kit No. column";
     return `add, ${parsed.rows.length.toLocaleString()} rows`;
   } catch (error) {
