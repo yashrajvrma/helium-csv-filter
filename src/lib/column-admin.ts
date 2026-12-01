@@ -66,9 +66,15 @@ async function findConflict(
   };
 }
 
+/**
+ * The header is taken. Say whether it is another column's own name or one of
+ * its equivalent headers, since those read very differently to the user.
+ */
 function conflictError(header: string, conflict: HeaderConflict): ColumnError {
   return new ColumnError(
-    `"${header}" already maps to ${conflict.columnLabel}.`,
+    conflict.isPrimary
+      ? `"${header}" already exists as a column name.`
+      : `"${header}" is already an equivalent header of "${conflict.columnLabel}".`,
     409,
     conflict,
   );
@@ -316,7 +322,12 @@ export async function addHeader(columnId: string, text: string): Promise<void> {
   const conflict = await findConflict(normalized);
   if (conflict) {
     if (conflict.columnId === columnId) {
-      throw new ColumnError(`"${header}" is already a header of ${column.label}.`, 409);
+      throw new ColumnError(
+        conflict.isPrimary
+          ? `"${header}" is already this column's name.`
+          : `"${header}" is already an equivalent header of "${column.label}".`,
+        409,
+      );
     }
     throw conflictError(header, conflict);
   }
